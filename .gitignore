@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-mcp/
+*.tsbuildinfo
+packages/macos-app/dist/
+*.app/
+.DS_Store
+*.log
+.con/
+.con-board/
+.syncspace/
+.env
+.env.local
+.env.*.local

@@ -1,0 +1,21 @@
+{
+  "name": "@syncspace/ai-runtime",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "dependencies": {
+    "@syncspace/protocol": "*",
+    "@syncspace/engine": "*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --import tsx src/agy-adapter.test.ts"
+  }
+}

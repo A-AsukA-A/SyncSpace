@@ -1,0 +1,986 @@
+:root {
+  --bg-canvas: #ffffff;
+  --bg-subtle: #f8f9fc;
+  --bg-surface: #fbfcfe;
+  --bg-hover: #f0f1f5;
+  --bg-container-high: #eff2f7;
+  --bg-elevated: rgba(255, 255, 255, 0.86);
+  --bg-glass-strong: rgba(255, 255, 255, 0.96);
+
+  --text-primary: #121317;
+  --text-secondary: #45474d;
+  --text-tertiary: #717580;
+
+  --border-hairline: rgba(33, 34, 38, 0.09);
+  --border-subtle: rgba(33, 34, 38, 0.06);
+  --border-strong: rgba(33, 34, 38, 0.15);
+
+  --accent-blue: #3279f9;
+  --accent-blue-soft: rgba(50, 121, 249, 0.10);
+  --accent-red: #d93025;
+  --accent-green: #188038;
+
+  /* Antigravity flat tonal contrast + whisper ambient depth */
+  --shadow-sm: 0 1px 2px rgba(18, 19, 23, 0.03);
+  --shadow-md: 0 4px 14px rgba(18, 19, 23, 0.05), 0 1px 3px rgba(18, 19, 23, 0.03);
+  --shadow-lg: 0 14px 36px -4px rgba(18, 19, 23, 0.12), 0 4px 12px -2px rgba(18, 19, 23, 0.05);
+  --shadow-node: 0 1px 2px rgba(18, 19, 23, 0.03);
+  --shadow-card: 0 1px 3px rgba(18, 19, 23, 0.035);
+  --shadow-chrome: 0 4px 18px rgba(18, 19, 23, 0.055), 0 1px 2px rgba(18, 19, 23, 0.035);
+  --shadow-popover: 0 14px 36px -4px rgba(18, 19, 23, 0.13), 0 4px 12px -2px rgba(18, 19, 23, 0.05);
+
+  /* Consistent sculptural radius grammar */
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Typographic Tokens: Native macOS / Bilingual CJK + MathML Stack */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Mono", Consolas, "PingFang SC", monospace;
+  --font-math: "STIX Two Math", "STIXGeneral", "Cambria Math", "Times New Roman", serif;
+
+  /* Antigravity --ease-out-quart & Emil curves */
+  --ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* ---------- Full-Bleed Pure-White Studio Viewport ---------- */
+.con-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-canvas);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+/* Quiet viewport micro-dot matrix pinned to world coordinates */
+.con-dot-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(18, 19, 23, 0.048) 1px, transparent 1px);
+  will-change: background-position;
+}
+
+/* ---------- Quiet Streaming Top Hairline Indicator ---------- */
+.con-stream-line {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  pointer-events: none;
+  z-index: 90;
+  opacity: 0;
+  transition: opacity 220ms var(--ease-out);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #4285f4 35%,
+    #8ab4f8 65%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* ---------- Signature Diffused Pastel Aura Behind Active Surfaces ---------- */
+.con-aura-wrap {
+  position: relative;
+}
+
+.con-aura-glow {
+  position: absolute;
+  inset: -4px -8px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    120deg,
+    rgba(66, 133, 244, 0.48),
+    rgba(168, 85, 247, 0.34),
+    rgba(251, 191, 36, 0.34),
+    rgba(52, 211, 153, 0.36)
+  );
+  filter: blur(22px);
+  pointer-events: none;
+  z-index: -1;
+  transition: opacity 320ms var(--ease-out);
+}
+
+.con-stream-line[data-active="true"] {
+  opacity: 1;
+  animation: stream-shimmer 2s linear infinite;
+}
+
+@keyframes stream-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ---------- Translucent Apple Materials ---------- */
+.glass-island {
+  background: var(--bg-elevated);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-chrome);
+}
+
+.glass-panel {
+  background: var(--bg-glass-strong);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-popover);
+}
+
+/* ---------- Calm Apple Status Indicator Dot ---------- */
+.con-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+  transition: background-color 180ms ease, opacity 180ms ease;
+}
+
+.con-status-dot[data-active="true"] {
+  background: var(--accent-blue);
+  animation: status-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+/* ---------- ChatGPT-Style Breathing Ink Token Orb ---------- */
+.con-gpt-orb {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #121317;
+  vertical-align: -1px;
+  margin-left: 5px;
+  flex-shrink: 0;
+  animation: gpt-orb-breathe 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes gpt-orb-breathe {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.con-gpt-canvas-orb {
+  width: 12.5px;
+  height: 12.5px;
+  border-radius: 999px;
+  background: #121317;
+  box-shadow: 0 0 0 3.5px rgba(18, 19, 23, 0.08), 0 2px 6px rgba(18, 19, 23, 0.14);
+  animation: gpt-orb-breathe 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  transition: box-shadow 220ms var(--ease-out);
+}
+
+.con-gpt-canvas-orb[data-streaming="true"] {
+  box-shadow: 0 0 0 6px rgba(50, 121, 249, 0.16), 0 2px 8px rgba(18, 19, 23, 0.16);
+}
+
+/* ---------- Spatial Skeleton Placeholders (Pure Opacity Breath) ---------- */
+.con-skeleton-surface {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(33, 34, 38, 0.065);
+  box-shadow: var(--shadow-sm);
+}
+
+.con-skeleton-bar {
+  background: rgba(18, 19, 23, 0.068);
+  will-change: opacity;
+  animation: skeleton-breathe 1.9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes skeleton-breathe {
+  0%,
+  100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.con-skeleton-zone {
+  transition: opacity 240ms var(--ease-out), transform 240ms var(--ease-out);
+}
+
+.con-skeleton-zone[data-dissolved="true"] {
+  opacity: 0;
+  transform: scale(0.988);
+}
+
+/* ---------- Native MathML Whiteboard Typography ---------- */
+.con-math-display {
+  display: block;
+  font-size: 22px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  font-family: var(--font-math);
+}
+
+.con-math-inline {
+  display: inline;
+  font-size: 1.04em;
+  vertical-align: -0.02em;
+  color: var(--text-primary);
+  font-family: var(--font-math);
+}
+
+.con-math-display math,
+.con-math-inline math {
+  color: inherit;
+}
+
+.con-math-display mtext,
+.con-math-inline mtext {
+  font-family: var(--font-sans);
+  font-size: 0.86em;
+  font-style: normal;
+  letter-spacing: 0;
+}
+
+.con-svg-stage > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.con-svg-stage svg text {
+  font-family: var(--font-sans);
+}
+
+.con-math-bold {
+  font-weight: 700;
+  font-style: normal;
+}
+
+.con-math-boxed {
+  border: 1px solid rgba(33, 34, 38, 0.22);
+  border-radius: 8px;
+  padding: 2px 7px;
+}
+
+.con-math-aligned {
+  margin: 0.25em 0;
+  border-spacing: 0.2em 0.42em;
+}
+
+.con-math-aligned mtr > mtd {
+  padding: 0.2em 0.16em;
+}
+
+.con-math-aligned mtr > mtd:only-child {
+  text-align: center;
+}
+
+.con-math-aligned mtr > mtd:nth-child(odd):not(:only-child):not([columnalign]) {
+  text-align: right;
+  padding-right: 0.3em;
+}
+
+.con-math-aligned mtr > mtd:nth-child(even):not([columnalign]) {
+  text-align: left;
+  padding-left: 0.3em;
+}
+
+/* ---------- Selection Floating Toolbar & Media Lightbox Utilities ---------- */
+.con-selection-toolbar {
+  transform-origin: bottom center;
+  user-select: none;
+}
+
+.con-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(18, 19, 23, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: lightbox-fade-in 160ms var(--ease-out) both;
+}
+
+.con-lightbox-panel {
+  animation: popover-in 170ms var(--ease-out) both;
+}
+
+@keyframes lightbox-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- Instant-Feedback Apple Buttons (Exact GPU Properties, Zero `all`) ---------- */
+.con-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  cursor: pointer;
+  transition: transform 130ms var(--ease-out), background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.con-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.con-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.con-btn:focus-visible,
+.con-menu-item:focus-visible,
+.con-swatch-dot:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-btn:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.048);
+  }
+}
+
+.con-btn[data-active="true"] {
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-btn[data-active="true"]:hover:not(:disabled) {
+    background: rgba(0, 113, 227, 0.15);
+  }
+}
+
+.con-btn-solid {
+  background: var(--text-primary);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-btn-solid:hover:not(:disabled) {
+    background: #2c2c2e;
+  }
+}
+
+.con-btn-accent {
+  background: var(--accent-blue);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-btn-accent:hover:not(:disabled) {
+    background: #2568e0;
+  }
+}
+
+.con-pill-primary {
+  background: #121317;
+  color: #ffffff;
+  border-radius: 9999px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-pill-primary:hover:not(:disabled) {
+    background: #2f3034;
+  }
+}
+
+.con-pill-secondary {
+  background: #f8f9fc;
+  color: #121317;
+  border: 1px solid rgba(33, 34, 38, 0.06);
+  border-radius: 9999px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-pill-secondary:hover:not(:disabled) {
+    background: #f0f1f5;
+  }
+}
+
+.con-dock-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  color: #45474d;
+}
+
+.con-dock-btn[data-active="true"] {
+  background: #121317;
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-dock-btn[data-active="true"]:hover:not(:disabled) {
+    background: #2f3034;
+  }
+}
+
+.con-icon-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 9999px;
+  color: #45474d;
+}
+
+/* Native macOS Pill Switch */
+.con-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.con-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.con-switch-track {
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: #d2d2d7;
+  transition: background-color 180ms var(--ease-out);
+  position: relative;
+}
+
+.con-switch input:checked + .con-switch-track {
+  background: var(--accent-blue);
+}
+
+.con-switch input:focus-visible + .con-switch-track {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+.con-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 180ms var(--ease-out);
+}
+
+.con-switch input:checked + .con-switch-track .con-switch-thumb {
+  transform: translateX(14px);
+}
+
+/* Pigment Swatch Dots */
+.con-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 130ms var(--ease-out);
+}
+
+.con-swatch-dot[data-active="true"] {
+  transform: scale(1.1);
+}
+
+.con-swatch-dot:active {
+  transform: scale(0.96);
+}
+
+/* Clean Text Inputs inside Popovers & Drawers */
+.con-input {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(0, 0, 0, 0.11);
+  background: rgba(255, 255, 255, 0.96);
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.con-input:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
+}
+
+/* ---------- Context Menu Items & Trigger-Anchored Popover Transitions ---------- */
+.con-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  padding: 6px 9px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 120ms var(--ease-out), background-color 120ms ease;
+}
+
+.con-menu-item:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .con-menu-item:hover {
+    background: rgba(0, 0, 0, 0.052);
+  }
+  .con-menu-item-danger:hover {
+    background: rgba(215, 0, 21, 0.085);
+  }
+}
+
+.popover-enter {
+  animation: popover-in 150ms var(--ease-out) both;
+}
+
+.context-menu-pop {
+  animation: context-pop 130ms var(--ease-out) both;
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes context-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ---------- Camera-Synchronized Spatial World ---------- */
+.con-camera-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1440px;
+  height: 900px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* ---------- Board Elements Materialization & Smooth Reflow ---------- */
+.board-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform, opacity;
+  transition: transform 340ms var(--ease-out), box-shadow 180ms var(--ease-out), border-color 160ms ease;
+  animation: node-materialize 280ms var(--ease-out) both;
+}
+
+.board-node[data-dragging="true"] {
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+@keyframes node-materialize {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+.board-node[data-locked="human"] {
+  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.55), var(--shadow-card) !important;
+}
+
+.board-node[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--accent-blue), var(--shadow-card);
+}
+
+/* ---------- Editorial Doc Frame Markdown Typography ---------- */
+.con-markdown {
+  font-size: 15px;
+  line-height: 1.75;
+  color: #242933;
+  letter-spacing: 0;
+  font-weight: 400;
+  user-select: text;
+  text-wrap: pretty;
+}
+
+.con-markdown--compact {
+  font-size: 14.5px;
+  line-height: 1.68;
+  color: #373c46;
+}
+
+.con-markdown h1,
+.con-markdown h2,
+.con-markdown h3 {
+  font-family: var(--font-display);
+  color: #0f1115;
+  margin: 1.15em 0 0.5em;
+  letter-spacing: -0.012em;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.con-markdown h1:first-child,
+.con-markdown h2:first-child,
+.con-markdown h3:first-child {
+  margin-top: 0;
+}
+
+.con-markdown h1 {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.con-markdown h2 {
+  font-size: 18px;
+}
+.con-markdown h3 {
+  font-size: 16px;
+  letter-spacing: -0.008em;
+}
+
+.con-markdown strong {
+  font-weight: 600;
+  color: #0f1115;
+}
+
+.con-markdown p {
+  margin: 0.55em 0;
+}
+
+.con-markdown--compact p {
+  margin: 0.35em 0;
+}
+
+.con-markdown p:first-child {
+  margin-top: 0;
+}
+
+.con-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.con-markdown ul,
+.con-markdown ol {
+  margin: 0.55em 0;
+  padding-left: 1.4em;
+}
+
+.con-markdown li {
+  margin: 0.35em 0;
+}
+
+.con-markdown .con-md-sublist {
+  margin: 0.25em 0 0.15em;
+  padding-left: 1.35em;
+}
+
+.con-markdown code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--bg-subtle);
+  border: 1px solid rgba(33, 34, 38, 0.06);
+  color: var(--text-primary);
+  padding: 1.5px 5.5px;
+  border-radius: 6px;
+}
+
+.con-markdown pre {
+  margin: 0.75em 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid rgba(33, 34, 38, 0.06);
+  overflow-x: auto;
+}
+
+.con-markdown pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.con-markdown blockquote {
+  margin: 0.9em 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent-blue);
+  background: #f4f7fc;
+  border-radius: 0 12px 12px 0;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: #2d3340;
+}
+
+.con-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9em 0;
+  font-size: 13.5px;
+  line-height: 1.48;
+  font-variant-numeric: tabular-nums;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.con-markdown table:first-child {
+  margin-top: 0;
+}
+
+.con-markdown th,
+.con-markdown td {
+  border-bottom: 1px solid rgba(18, 19, 23, 0.07);
+  padding: 7px 10px;
+  text-align: left;
+}
+
+.con-markdown th {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #525763;
+  background: #f5f7fa;
+}
+
+.con-markdown tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* ---------- Organic SVG Stroke Draw-in (pathLength=1 Normalized) ---------- */
+.svg-stroke-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: draw-in 380ms var(--ease-out) both;
+}
+
+@keyframes draw-in {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.15;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.svg-fade-in {
+  animation: svg-fade-in 240ms var(--ease-out) both;
+}
+
+@keyframes svg-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.85;
+  }
+}
+
+/* ---------- History Inspector Sheet (iOS Curve, Non-blocking) ---------- */
+.history-drawer {
+  position: fixed;
+  top: 58px;
+  right: 16px;
+  bottom: 76px;
+  width: min(344px, calc(100vw - 24px));
+  border-radius: 22px;
+  z-index: 66;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: translateX(calc(100% + 28px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 280ms var(--ease-drawer), opacity 180ms var(--ease-out);
+}
+
+.history-drawer[data-open="true"] {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ---------- Ephemeral Pointer Pulse ---------- */
+@keyframes ptr-ripple {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.ptr-pulse-ring {
+  animation: ptr-ripple 1.5s var(--ease-out) infinite;
+}
+
+@keyframes con-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.con-spin {
+  animation: con-spin 0.85s linear infinite;
+}
+
+@media (max-width: 1040px) {
+  .con-zoom-pill {
+    bottom: 72px !important;
+  }
+}
+
+/* ---------- Accessibility: Reduced Motion, Transparency & Contrast ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .board-node,
+  .svg-stroke-draw,
+  .svg-fade-in,
+  .con-status-dot,
+  .con-gpt-orb,
+  .con-gpt-canvas-orb,
+  .con-skeleton-bar,
+  .con-stream-line,
+  .ptr-pulse-ring,
+  .popover-enter,
+  .context-menu-pop,
+  .con-lightbox-backdrop,
+  .con-lightbox-panel {
+    animation: none !important;
+  }
+  .history-drawer {
+    transition: opacity 160ms ease;
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-island,
+  .glass-panel {
+    background: #ffffff;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .con-aura-glow {
+    display: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .glass-island,
+  .glass-panel {
+    background: #ffffff;
+    border-color: rgba(18, 19, 23, 0.30);
+  }
+  .con-input {
+    border-color: rgba(18, 19, 23, 0.36);
+  }
+  .con-aura-glow {
+    display: none !important;
+  }
+}

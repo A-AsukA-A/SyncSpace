@@ -1,0 +1,32 @@
+{
+  "name": "syncspace",
+  "version": "0.1.0",
+  "description": "Real-time omnimodal spatial canvas and universal MCP plugin for AI-human collaboration",
+  "private": false,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "bin": {
+    "syncspace": "./packages/server/dist/cli.js"
+  },
+  "scripts": {
+    "build": "npm run build --workspace=@syncspace/protocol && npm run build --workspace=@syncspace/engine && npm run build --workspace=@syncspace/ai-runtime && npm run build --workspace=@syncspace/mcp-server && npm run build --workspace=@syncspace/web && npm run build:mcp-app && npm run build --workspace=@syncspace/server",
+    "build:mcp-app": "npm run build:mcp --workspace=@syncspace/web",
+    "dev:server": "npm run dev --workspace=@syncspace/server",
+    "dev:web": "npm run dev --workspace=@syncspace/web",
+    "start": "node packages/server/dist/cli.js",
+    "mcp": "node packages/server/dist/cli.js mcp",
+    "install:plugin": "node packages/server/dist/cli.js install",
+    "app": "node packages/server/dist/cli.js app",
+    "test": "npm run test --workspace=@syncspace/protocol && npm run test --workspace=@syncspace/engine && npm run test --workspace=@syncspace/ai-runtime && npm run test --workspace=@syncspace/server"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
