@@ -97,3 +97,7 @@ npx syncspace install --all
 - `SYNCSPACE_DIR`：画板持久化数据目录（默认 `~/.syncspace`）
 - `SYNCSPACE_NODE`：显式指定 `node` 可执行文件路径
 - `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`：直连云端模型 API Key
+
+## 演进路线图
+
+后续规划（Phase 1 画板基础体验补齐、Phase 2 视觉自检闭环、Phase 3 交互式微组件）见 [ROADMAP.md](./ROADMAP.md) 与 [GitHub Issues](https://github.com/A-AsukA-A/SyncSpace/issues)。
