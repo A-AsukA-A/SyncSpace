@@ -10,6 +10,9 @@
 - **多模型与本地零 Key 协同**：支持 Antigravity 本地持久化引擎、Google Gemini、OpenAI 兼容接口（DeepSeek / Qwen / OpenRouter / vLLM）、Anthropic Claude、本地 Ollama 与离线呼吸演示模式。
 - **实拍图优选与 Studio 展示框**：支持 `wiki:` / `https://` 在线图片自动检索、缓存与 Wikipedia 产品实拍图优选，并根据图片比例自适应全铺或 Studio 展示框。
 - **通用 MCP App & 原生 macOS 桌面端**：内置符合 SEP-1865 标准的单文件 MCP App（`ui://syncspace/app.html`），以及零第三方依赖的原生 Swift/WebKit `SyncSpace.app`。
+- **交互式微组件（Interactive Widgets）**：支持参数滑块函数曲线图（零 `eval` 安全求值）、可筛选排序数据表与分步算法推演器，支持状态持久化与静态导出兜底。
+- **视觉自检闭环（Screenshot-in-the-Loop）**：可在设置中开启复杂排版后的自动截屏评审，每回合最多执行 1 轮有界局部微调并严格尊重人类软锁。
+- **多看板管理与开放格式导入导出**：支持看板新建/重命名/切换/删除，支持导出 Markdown 讲义、高清 PNG、标准 SVG 及 `.syncspace.json` 工程文件往返导入；内置本机 Origin/CORS 白名单与组件级 `ErrorBoundary`。
 
 ## 仓库结构
 
@@ -100,4 +103,4 @@ npx syncspace install --all
 
 ## 演进路线图
 
-后续规划（Phase 1 画板基础体验补齐、Phase 2 视觉自检闭环、Phase 3 交互式微组件）见 [ROADMAP.md](./ROADMAP.md) 与 [GitHub Issues](https://github.com/A-AsukA-A/SyncSpace/issues)。
+Phase 1（画板基础体验补齐）、Phase 2（视觉自检闭环）与 Phase 3（交互式微组件）均已完成交付并验证，详情见 [ROADMAP.md](./ROADMAP.md) 与 [GitHub Issues](https://github.com/A-AsukA-A/SyncSpace/issues)。

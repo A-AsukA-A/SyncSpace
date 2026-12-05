@@ -10,6 +10,8 @@
 | **Phase 2** | 视觉自检闭环（Screenshot-in-the-Loop） | AI 在复杂排版后自动截屏审视，自主修正裁切、溢出与留白异常 | [#2](https://github.com/A-AsukA-A/SyncSpace/issues/2) | Completed |
 | **Phase 3** | 交互式微组件（Interactive Widgets） | 在纯白画板上原生承载带参数滑块的数学/物理图、可筛选表与步进推演器 | [#3](https://github.com/A-AsukA-A/SyncSpace/issues/3) | Completed |
 
+> **交付说明**：Phase 1–3 已完成实现并经过全部 6 个 workspace 自动化测试（42/42 通过）及隔离服务与浏览器端到端验收（参见提交 `8d22902`、`4394c40`、`d9682a1`）。
+
 ---
 
 ## Phase 1：画板基础体验补齐（[#1](https://github.com/A-AsukA-A/SyncSpace/issues/1)）
