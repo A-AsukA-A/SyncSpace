@@ -4,22 +4,11 @@ import {
   Check,
   ChevronDown,
   Clock,
-  Code2,
-  Download,
-  FileJson,
-  FileText,
-  Image as ImageIcon,
   Info,
-  LayoutGrid,
   Mouse,
-  Pencil,
-  Plus,
   RotateCcw,
   SlidersHorizontal,
-  Trash2,
   Undo2,
-  Upload,
-  X,
 } from 'lucide-react';
 import type {
   BoardElement,
@@ -55,13 +44,16 @@ import { ToolDock, type ActiveTool } from './components/ToolDock';
 import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
 import { SelectionToolbar } from './components/SelectionToolbar';
 import { LightboxModal } from './components/LightboxModal';
+import { BoardSwitcherPopover } from './components/BoardSwitcherPopover';
+import { ExportMenuPopover } from './components/ExportMenuPopover';
+import { parseSyncSpaceProjectFile } from './utils/export-board';
 import {
-  downloadMarkdownFile,
-  downloadProjectJsonFile,
-  downloadSvgFile,
-  exportBoardToPng,
-  parseSyncSpaceProjectFile,
-} from './utils/export-board';
+  STARTER_CHIPS,
+  computeSnapGuides,
+  genId,
+  isSpatialElement,
+  rectsOverlap,
+} from './utils/canvas-geometry';
 
 export interface SyncSpaceBridge {
   getState: () => BoardState | null;
@@ -74,143 +66,6 @@ export interface SyncSpaceBridge {
 export interface AppProps {
   embedded?: boolean;
   onMcpBridgeReady?: (bridge: SyncSpaceBridge) => void;
-}
-
-const STARTER_CHIPS = [
-  '像老师上课一样讲清楚：什么是梯度下降与学习率',
-  '画图拆解 Transformer Self-Attention 的核心直觉与公式',
-  '拆解高并发系统的缓存架构与瓶颈',
-];
-
-const SNAP_THRESHOLD = 6;
-
-function genId(prefix: string): string {
-  return `${prefix}_${Math.random().toString(36).slice(2, 6)}`;
-}
-
-function isSpatialElement(el: BoardElement): boolean {
-  return (
-    el.type !== 'connector' &&
-    el.type !== 'path' &&
-    el.type !== 'annotation' &&
-    el.type !== 'raster'
-  );
-}
-
-function rectsOverlap(a: Rect, b: Rect): boolean {
-  return a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
-}
-
-function computeSnapGuides(
-  moving: Rect,
-  others: Rect[],
-  stageW: number,
-  stageH: number,
-  disabled: boolean
-): { snapDx: number; snapDy: number; guides: SnapGuideLine[] } {
-  if (disabled) return { snapDx: 0, snapDy: 0, guides: [] };
-
-  const movX = [moving.x, moving.x + moving.w / 2, moving.x + moving.w];
-  const movY = [moving.y, moving.y + moving.h / 2, moving.y + moving.h];
-
-  type AxisCandidate = { target: number; spanStart: number; spanEnd: number };
-  const xTargets: AxisCandidate[] = [
-    { target: stageW / 2, spanStart: 0, spanEnd: stageH },
-  ];
-  const yTargets: AxisCandidate[] = [
-    { target: stageH / 2, spanStart: 0, spanEnd: stageW },
-  ];
-
-  for (const r of others) {
-    xTargets.push(
-      { target: r.x, spanStart: r.y, spanEnd: r.y + r.h },
-      { target: r.x + r.w / 2, spanStart: r.y, spanEnd: r.y + r.h },
-      { target: r.x + r.w, spanStart: r.y, spanEnd: r.y + r.h }
-    );
-    yTargets.push(
-      { target: r.y, spanStart: r.x, spanEnd: r.x + r.w },
-      { target: r.y + r.h / 2, spanStart: r.x, spanEnd: r.x + r.w },
-      { target: r.y + r.h, spanStart: r.x, spanEnd: r.x + r.w }
-    );
-  }
-
-  let bestDx = 0;
-  let bestXDist = SNAP_THRESHOLD + 0.001;
-  for (const mx of movX) {
-    for (const c of xTargets) {
-      const diff = c.target - mx;
-      const dist = Math.abs(diff);
-      if (dist < bestXDist) {
-        bestXDist = dist;
-        bestDx = diff;
-      }
-    }
-  }
-
-  let bestDy = 0;
-  let bestYDist = SNAP_THRESHOLD + 0.001;
-  for (const my of movY) {
-    for (const c of yTargets) {
-      const diff = c.target - my;
-      const dist = Math.abs(diff);
-      if (dist < bestYDist) {
-        bestYDist = dist;
-        bestDy = diff;
-      }
-    }
-  }
-
-  const guides: SnapGuideLine[] = [];
-  const snappedX = moving.x + (bestXDist <= SNAP_THRESHOLD ? bestDx : 0);
-  const snappedY = moving.y + (bestYDist <= SNAP_THRESHOLD ? bestDy : 0);
-
-  if (bestXDist <= SNAP_THRESHOLD) {
-    const snappedMovX = [snappedX, snappedX + moving.w / 2, snappedX + moving.w];
-    const seen = new Set<number>();
-    for (const mx of snappedMovX) {
-      for (const c of xTargets) {
-        if (Math.abs(c.target - mx) < 0.75) {
-          const rounded = Math.round(c.target * 2) / 2;
-          if (!seen.has(rounded)) {
-            seen.add(rounded);
-            guides.push({
-              orientation: 'v',
-              position: c.target,
-              start: Math.min(snappedY, c.spanStart) - 18,
-              end: Math.max(snappedY + moving.h, c.spanEnd) + 18,
-            });
-          }
-        }
-      }
-    }
-  } else {
-    bestDx = 0;
-  }
-
-  if (bestYDist <= SNAP_THRESHOLD) {
-    const snappedMovY = [snappedY, snappedY + moving.h / 2, snappedY + moving.h];
-    const seen = new Set<number>();
-    for (const my of snappedMovY) {
-      for (const c of yTargets) {
-        if (Math.abs(c.target - my) < 0.75) {
-          const rounded = Math.round(c.target * 2) / 2;
-          if (!seen.has(rounded)) {
-            seen.add(rounded);
-            guides.push({
-              orientation: 'h',
-              position: c.target,
-              start: Math.min(snappedX, c.spanStart) - 18,
-              end: Math.max(snappedX + moving.w, c.spanEnd) + 18,
-            });
-          }
-        }
-      }
-    }
-  } else {
-    bestDy = 0;
-  }
-
-  return { snapDx: bestDx, snapDy: bestDy, guides };
 }
 
 /** Crisp minimalist Apple Trackpad icon */
@@ -283,16 +138,8 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [boardsMenuOpen, setBoardsMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [exportingPng, setExportingPng] = useState(false);
-  const [exportingSvg, setExportingSvg] = useState(false);
-  const [exportingProject, setExportingProject] = useState(false);
   const [inspectedMediaId, setInspectedMediaId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
-  const [creatingBoard, setCreatingBoard] = useState(false);
-  const [newBoardTitle, setNewBoardTitle] = useState('');
-  const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
-  const [renameBoardTitle, setRenameBoardTitle] = useState('');
-  const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null);
   const [recentAiPulse, setRecentAiPulse] = useState(false);
 
   const stateRef = useRef(state);
@@ -604,9 +451,6 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
     const onDown = (e: PointerEvent) => {
       if (boardsMenuRef.current && boardsMenuRef.current.contains(e.target as Node)) return;
       setBoardsMenuOpen(false);
-      setCreatingBoard(false);
-      setRenamingBoardId(null);
-      setConfirmDeleteBoardId(null);
     };
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
@@ -784,7 +628,6 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
         setBoardsMenuOpen(false);
         setExportMenuOpen(false);
         setInspectedMediaId(null);
-        setCreatingBoard(false);
         setInlineInput(null);
         setSelectedIds(new Set());
         setTool('select');
@@ -1120,7 +963,6 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
     setContextMenu(null);
     setBoardsMenuOpen(false);
     setExportMenuOpen(false);
-    setCreatingBoard(false);
 
     // Space + Left-drag pans smoothly from ANY active tool
     if (spacePanActiveRef.current) {
@@ -1545,9 +1387,6 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
             className="con-btn"
             onClick={() => {
               setBoardsMenuOpen((v) => !v);
-              setCreatingBoard(false);
-              setRenamingBoardId(null);
-              setConfirmDeleteBoardId(null);
             }}
             style={{
               padding: '4px 8px',
@@ -1593,325 +1432,19 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
         </div>
 
         {/* Origin-Anchored Board Switcher Dropdown */}
-        {boardsMenuOpen && (
-          <div
-            className="glass-panel popover-enter"
-            style={{
-              position: 'absolute',
-              top: 44,
-              left: 0,
-              width: 276,
-              borderRadius: 20,
-              padding: 7,
-              zIndex: 90,
-              transformOrigin: 'top left',
-            }}
-          >
-            <div style={{ fontSize: 11, fontWeight: 600, color: '#717580', padding: '5px 10px' }}>
-              看板空间
-            </div>
-            <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {boards.map((b) => {
-                const isActive = b.id === state?.id;
-                if (renamingBoardId === b.id) {
-                  return (
-                    <form
-                      key={b.id}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const clean = renameBoardTitle.trim().slice(0, 80);
-                        if (clean) {
-                          send({ type: 'board_rename', boardId: b.id, title: clean });
-                        }
-                        setRenamingBoardId(null);
-                      }}
-                      style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 4px' }}
-                    >
-                      <input
-                        autoFocus
-                        value={renameBoardTitle}
-                        onChange={(e) => setRenameBoardTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.stopPropagation();
-                            setRenamingBoardId(null);
-                          }
-                        }}
-                        maxLength={80}
-                        placeholder="输入看板名称"
-                        className="con-input"
-                        style={{ flex: 1, minWidth: 0, padding: '5px 9px', fontSize: 12.5, borderRadius: 8 }}
-                      />
-                      <button
-                        type="submit"
-                        className="con-btn con-board-action-btn"
-                        aria-label="确认重命名"
-                        title="确认"
-                        style={{ color: '#1A5FD1', background: '#F3F7FF' }}
-                      >
-                        <Check size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="con-btn con-board-action-btn"
-                        aria-label="取消重命名"
-                        title="取消"
-                        onClick={() => setRenamingBoardId(null)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </form>
-                  );
-                }
-
-                if (confirmDeleteBoardId === b.id) {
-                  return (
-                    <div
-                      key={b.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                        padding: '6px 8px',
-                        borderRadius: 10,
-                        background: 'rgba(217, 48, 37, 0.06)',
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            fontWeight: 600,
-                            color: '#B3261E',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          删除「{b.title}」？
-                        </div>
-                        {boards.length <= 1 && (
-                          <div style={{ fontSize: 10.5, color: '#717580' }}>
-                            删除后将自动新建空白看板
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        className="con-btn"
-                        onClick={() => {
-                          send({ type: 'board_delete', boardId: b.id });
-                          if (isActive) {
-                            setSelectedIds(new Set());
-                            setInspectedMediaId(null);
-                          }
-                          setConfirmDeleteBoardId(null);
-                        }}
-                        style={{
-                          padding: '4px 9px',
-                          borderRadius: 7,
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          background: '#D93025',
-                          color: '#FFFFFF',
-                          flexShrink: 0,
-                        }}
-                      >
-                        删除
-                      </button>
-                      <button
-                        type="button"
-                        className="con-btn con-board-action-btn"
-                        aria-label="取消删除"
-                        title="取消"
-                        onClick={() => setConfirmDeleteBoardId(null)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div
-                    key={b.id}
-                    className="con-board-row"
-                    style={{
-                      background: isActive ? '#F3F7FF' : 'transparent',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="con-btn"
-                      onClick={() => {
-                        send({ type: 'board_switch', boardId: b.id });
-                        setSelectedIds(new Set());
-                        setInspectedMediaId(null);
-                        setBoardsMenuOpen(false);
-                      }}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        justifyContent: 'space-between',
-                        padding: '7.5px 8px 7.5px 10px',
-                        borderRadius: 10,
-                        background: 'transparent',
-                        color: isActive ? '#1A5FD1' : '#121317',
-                      }}
-                    >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {b.title}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: 11,
-                          color: '#717580',
-                          fontVariantNumeric: 'tabular-nums',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {b.elementCount}
-                      </span>
-                    </button>
-                    <div className="con-board-row-actions">
-                      <button
-                        type="button"
-                        className="con-btn con-board-action-btn"
-                        aria-label={`重命名 ${b.title}`}
-                        title="重命名"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCreatingBoard(false);
-                          setConfirmDeleteBoardId(null);
-                          setRenamingBoardId(b.id);
-                          setRenameBoardTitle(b.title);
-                        }}
-                      >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="con-btn con-board-action-btn"
-                        data-danger="true"
-                        aria-label={`删除 ${b.title}`}
-                        title="删除"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCreatingBoard(false);
-                          setRenamingBoardId(null);
-                          setConfirmDeleteBoardId(b.id);
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={{ height: 1, background: 'rgba(33, 34, 38, 0.06)', margin: '5px 6px' }} />
-
-            {creatingBoard ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const clean = newBoardTitle.trim() || `思考看板 ${boards.length + 1}`;
-                  send({ type: 'board_create', title: clean });
-                  setNewBoardTitle('');
-                  setInspectedMediaId(null);
-                  setCreatingBoard(false);
-                  setBoardsMenuOpen(false);
-                }}
-                style={{ display: 'flex', gap: 5, padding: '2px 2px' }}
-              >
-                <input
-                  autoFocus
-                  value={newBoardTitle}
-                  onChange={(e) => setNewBoardTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setCreatingBoard(false);
-                  }}
-                  placeholder={`思考看板 ${boards.length + 1}`}
-                  className="con-input"
-                  style={{ padding: '6px 10px', fontSize: 12.5, borderRadius: 9999 }}
-                />
-                <button
-                  type="submit"
-                  className="con-btn con-pill-primary"
-                  style={{ padding: '6px 12px', fontSize: 12 }}
-                >
-                  创建
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="con-btn"
-                onClick={() => {
-                  setRenamingBoardId(null);
-                  setConfirmDeleteBoardId(null);
-                  setNewBoardTitle('');
-                  setCreatingBoard(true);
-                }}
-                style={{
-                  width: '100%',
-                  justifyContent: 'flex-start',
-                  padding: '7.5px 10px',
-                  borderRadius: 10,
-                  color: '#3279F9',
-                }}
-              >
-                <Plus size={14} />
-                新建空白看板
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="con-btn"
-              onClick={() => {
-                setBoardsMenuOpen(false);
-                importFileInputRef.current?.click();
-              }}
-              style={{
-                width: '100%',
-                justifyContent: 'flex-start',
-                padding: '7.5px 10px',
-                borderRadius: 10,
-                color: '#121317',
-                marginTop: 2,
-              }}
-            >
-              <Upload size={13.5} color="#45474D" />
-              导入工程文件 (.syncspace.json)
-            </button>
-
-            {!isBoardEmpty && (
-              <button
-                type="button"
-                className="con-btn"
-                onClick={() => {
-                  send({ type: 'clear_board' });
-                  setSelectedIds(new Set());
-                  setInspectedMediaId(null);
-                  setBoardsMenuOpen(false);
-                }}
-                style={{
-                  width: '100%',
-                  justifyContent: 'flex-start',
-                  padding: '7.5px 10px',
-                  borderRadius: 10,
-                  color: '#D93025',
-                  marginTop: 2,
-                }}
-              >
-                <Trash2 size={13.5} />
-                清空当前画板
-              </button>
-            )}
-          </div>
-        )}
+        <BoardSwitcherPopover
+          open={boardsMenuOpen}
+          boards={boards}
+          activeBoardId={state?.id}
+          isBoardEmpty={isBoardEmpty}
+          onSend={send}
+          onClose={() => setBoardsMenuOpen(false)}
+          onClearSelection={() => {
+            setSelectedIds(new Set());
+            setInspectedMediaId(null);
+          }}
+          onRequestImport={() => importFileInputRef.current?.click()}
+        />
       </div>
 
       {/* Top-Right Toolbar Pill: Contextual Undo AI + History & Settings */}
@@ -1950,199 +1483,25 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
         )}
 
         {!isBoardEmpty && state && (
-          <div
-            ref={exportMenuRef}
-            style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
-          >
-            <div
-              className="glass-island"
-              style={{
-                height: 38,
-                borderRadius: 9999,
-                padding: '0 5px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 2,
-              }}
-            >
-              <button
-                type="button"
-                className="con-btn"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  send({ type: 'tidy_layout' });
-                  pushToast('info', '已触发画板整齐排布');
-                }}
-                title="整齐排布画板元素"
-                style={{
-                  height: 30,
-                  padding: '0 10px',
-                  borderRadius: 9999,
-                  fontSize: 12,
-                  fontWeight: 500,
-                  color: '#121317',
-                  gap: 5,
-                }}
-              >
-                <LayoutGrid size={13.5} color="#45474D" />
-                <span>整齐排布</span>
-              </button>
-
-              <div style={{ width: 1, height: 14, background: 'rgba(33, 34, 38, 0.08)' }} />
-
-              <button
-                type="button"
-                className="con-btn"
-                data-active={exportMenuOpen ? 'true' : 'false'}
-                onClick={() => {
-                  setExportMenuOpen((v) => !v);
-                  setHistoryOpen(false);
-                  setSettingsOpen(false);
-                }}
-                title="导出画板讲义或图片"
-                style={{
-                  height: 30,
-                  padding: '0 10px',
-                  borderRadius: 9999,
-                  fontSize: 12,
-                  fontWeight: 500,
-                  color: '#121317',
-                  gap: 5,
-                }}
-              >
-                <Download size={13.5} color="#45474D" />
-                <span>导出</span>
-              </button>
-            </div>
-
-            {exportMenuOpen && (
-              <div
-                className="glass-panel popover-enter"
-                style={{
-                  position: 'absolute',
-                  top: 44,
-                  right: 0,
-                  width: 248,
-                  borderRadius: 16,
-                  padding: 5,
-                  zIndex: 90,
-                  transformOrigin: 'top right',
-                }}
-              >
-                <button
-                  type="button"
-                  className="con-menu-item"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    downloadMarkdownFile(state);
-                    pushToast('success', '已导出 Markdown 讲义');
-                  }}
-                  style={{ borderRadius: 10, color: '#121317' }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                    <FileText size={14} color="#45474D" />
-                    <span>导出 Markdown 讲义</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="con-menu-item"
-                  disabled={exportingPng}
-                  onClick={async () => {
-                    setExportMenuOpen(false);
-                    setExportingPng(true);
-                    try {
-                      const ok = await exportBoardToPng(state, apiBase);
-                      if (ok) {
-                        pushToast('success', '已导出高清图片 (PNG)');
-                      } else {
-                        pushToast('error', '导出 PNG 图片失败');
-                      }
-                    } catch {
-                      pushToast('error', '导出 PNG 图片失败');
-                    } finally {
-                      setExportingPng(false);
-                    }
-                  }}
-                  style={{ borderRadius: 10, color: '#121317' }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                    <ImageIcon size={14} color="#45474D" />
-                    <span>{exportingPng ? '正在生成 PNG...' : '导出高清图片 (PNG)'}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="con-menu-item"
-                  disabled={exportingSvg}
-                  onClick={async () => {
-                    setExportMenuOpen(false);
-                    setExportingSvg(true);
-                    try {
-                      const ok = await downloadSvgFile(state, apiBase);
-                      if (ok) {
-                        pushToast('success', '已导出矢量图 (SVG)');
-                      } else {
-                        pushToast('warn', '已复制 SVG 代码至剪贴板');
-                      }
-                    } catch {
-                      pushToast('error', '导出 SVG 矢量图失败');
-                    } finally {
-                      setExportingSvg(false);
-                    }
-                  }}
-                  style={{ borderRadius: 10, color: '#121317' }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                    <Code2 size={14} color="#45474D" />
-                    <span>{exportingSvg ? '正在生成 SVG...' : '导出矢量图 (SVG)'}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="con-menu-item"
-                  disabled={exportingProject}
-                  onClick={async () => {
-                    setExportMenuOpen(false);
-                    setExportingProject(true);
-                    try {
-                      const ok = await downloadProjectJsonFile(state, history, apiBase);
-                      if (ok) {
-                        pushToast('success', '已导出工程文件 (.syncspace.json)');
-                      } else {
-                        pushToast('warn', '已复制工程文件 JSON 至剪贴板');
-                      }
-                    } catch {
-                      pushToast('error', '导出工程文件失败');
-                    } finally {
-                      setExportingProject(false);
-                    }
-                  }}
-                  style={{ borderRadius: 10, color: '#121317' }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                    <FileJson size={14} color="#45474D" />
-                    <span>{exportingProject ? '正在打包工程...' : '导出工程文件 (.syncspace.json)'}</span>
-                  </span>
-                </button>
-                <div style={{ height: 1, background: 'rgba(33, 34, 38, 0.06)', margin: '4px 6px' }} />
-                <button
-                  type="button"
-                  className="con-menu-item"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    importFileInputRef.current?.click();
-                  }}
-                  style={{ borderRadius: 10, color: '#121317' }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                    <Upload size={14} color="#45474D" />
-                    <span>导入工程文件 (.syncspace.json)</span>
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
+          <ExportMenuPopover
+            menuRef={exportMenuRef}
+            open={exportMenuOpen}
+            state={state}
+            history={history}
+            apiBase={apiBase}
+            onToggleOpen={() => {
+              setExportMenuOpen((v) => !v);
+              setHistoryOpen(false);
+              setSettingsOpen(false);
+            }}
+            onClose={() => setExportMenuOpen(false)}
+            onTidyLayout={() => {
+              send({ type: 'tidy_layout' });
+              pushToast('info', '已触发画板整齐排布');
+            }}
+            onRequestImport={() => importFileInputRef.current?.click()}
+            onToast={pushToast}
+          />
         )}
 
         {/* Two Clean Icon Buttons: History & Settings */}
