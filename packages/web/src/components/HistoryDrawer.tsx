@@ -108,7 +108,13 @@ const HistoryMiniPreview: React.FC<{ elements: BoardElement[] }> = ({ elements }
               width={Math.max(36, el.w)}
               height={Math.max(20, el.h)}
               rx={12}
-              fill={el.type === 'frame' ? '#F8F9FC' : el.type === 'svg' ? '#FFFFFF' : c.softBg}
+              fill={
+                el.type === 'frame'
+                  ? '#F8F9FC'
+                  : el.type === 'svg' || el.type === 'widget'
+                  ? '#FFFFFF'
+                  : c.softBg
+              }
               stroke={c.hex}
               strokeWidth={3}
               opacity={0.88}

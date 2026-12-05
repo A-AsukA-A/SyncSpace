@@ -6,9 +6,9 @@
 
 | 阶段 | 主题 | 核心价值 | 追踪 Issue | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 1** | 画板基础体验补齐 | 补全多看板管理、导出一致性、开放格式导入导出与本地安全/容错 | [#1](https://github.com/A-AsukA-A/SyncSpace/issues/1) | Planned |
-| **Phase 2** | 视觉自检闭环（Screenshot-in-the-Loop） | AI 在复杂排版后自动截屏审视，自主修正裁切、溢出与留白异常 | [#2](https://github.com/A-AsukA-A/SyncSpace/issues/2) | Planned |
-| **Phase 3** | 交互式微组件（Interactive Widgets） | 在纯白画板上原生承载带参数滑块的数学/物理图、可筛选表与步进推演器 | [#3](https://github.com/A-AsukA-A/SyncSpace/issues/3) | Planned |
+| **Phase 1** | 画板基础体验补齐 | 补全多看板管理、导出一致性、开放格式导入导出与本地安全/容错 | [#1](https://github.com/A-AsukA-A/SyncSpace/issues/1) | Completed |
+| **Phase 2** | 视觉自检闭环（Screenshot-in-the-Loop） | AI 在复杂排版后自动截屏审视，自主修正裁切、溢出与留白异常 | [#2](https://github.com/A-AsukA-A/SyncSpace/issues/2) | Completed |
+| **Phase 3** | 交互式微组件（Interactive Widgets） | 在纯白画板上原生承载带参数滑块的数学/物理图、可筛选表与步进推演器 | [#3](https://github.com/A-AsukA-A/SyncSpace/issues/3) | Completed |
 
 ---
 

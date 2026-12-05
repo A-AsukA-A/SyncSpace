@@ -1,8 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSyncDSL } from '@syncspace/protocol';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { parseSyncDSL, StreamingDSLParser } from '@syncspace/protocol';
 import { BoardEngine } from './board-engine.js';
 import { analyzeFreehandStroke } from './perception.js';
+import { BoardStore } from './storage.js';
 
 describe('BoardEngine core semantics', () => {
   it('enforces human-first soft lock and supports batch undo + semantic history archive', () => {
@@ -472,5 +476,243 @@ describe('BoardEngine core semantics', () => {
     assert.equal(c1.y, expectedY);
     assert.equal(c2.y, expectedY);
     assert.equal(c3.y, expectedY);
+  });
+
+  it('centers reply frames, preserves kind=reply across streamed doc ops, shrinks/grows height dynamically, and keeps reply out of right gutter', () => {
+    const engine = new BoardEngine();
+    const parser = new StreamingDSLParser();
+
+    const chunk1 = `reply r1 <<<\n第一行简短回复。\n第二行补充。\n>>>\n`;
+    engine.applyOps(parser.feed(chunk1), 'ai', 'b_reply_1');
+
+    const r1 = engine.state.elements.r1;
+    assert.equal(r1.type, 'frame');
+    if (r1.type === 'frame') {
+      assert.equal(r1.kind, 'reply');
+      assert.equal(r1.w, 720);
+      assert.equal(r1.x, 360);
+      assert.equal(r1.y, 56);
+      assert.ok(r1.h >= 96 && r1.h <= 200, `Expected compact reply height, got ${r1.h}`);
+    }
+
+    const chunk2 = `reply r2 <<<\n第二轮追问的直接回答。\n>>>\n`;
+    engine.applyOps(parser.feed(chunk2).concat(parser.flush()), 'ai', 'b_reply_2');
+
+    const r2 = engine.state.elements.r2;
+    assert.equal(r2.type, 'frame');
+    if (r1.type === 'frame' && r2.type === 'frame') {
+      assert.equal(r2.kind, 'reply');
+      assert.equal(r2.x, 360);
+      assert.ok(r2.y >= r1.y + r1.h + 24 && r2.y < r1.y + r1.h + 64, `Expected tight stacking without 500px gap, got r1=${r1.y}+${r1.h}, r2=${r2.y}`);
+      assert.equal(r1.x, 360, 'ensureDocGutterClear must not push reply frames to the right gutter');
+    }
+  });
+});
+
+describe('BoardStore multi-board lifecycle', () => {
+  it('supports creating, listing, renaming, deleting boards, and cancelling pending persist', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'syncspace-boards-'));
+    try {
+      const store = new BoardStore(tmpDir);
+      const b1 = await BoardEngine.loadOrCreate(store, 'board_a', '看板 A');
+      const b2 = await BoardEngine.loadOrCreate(store, 'board_b', '看板 B');
+
+      let boards = await store.listBoards();
+      assert.equal(boards.length, 2);
+      assert.ok(boards.some((b) => b.id === 'board_a' && b.title === '看板 A'));
+      assert.ok(boards.some((b) => b.id === 'board_b' && b.title === '看板 B'));
+
+      // Rename updates both manifest.json (listBoards) and state.json (loadBoardState)
+      assert.equal(await store.renameBoard('board_b', '   '), false);
+      assert.equal(await store.renameBoard('missing_board', '新名称'), false);
+      assert.equal(await store.renameBoard('board_b', '  看板 B 重命名  '), true);
+
+      boards = await store.listBoards();
+      assert.equal(boards.find((b) => b.id === 'board_b')?.title, '看板 B 重命名');
+      const loadedB = await store.loadBoardState('board_b');
+      assert.equal(loadedB?.title, '看板 B 重命名');
+
+      // Engine setTitle increments version and persists via flushPersist
+      const prevVersion = b1.state.version;
+      assert.equal(b1.setTitle('   '), false);
+      assert.equal(b1.setTitle('看板 A'), false);
+      assert.equal(b1.setTitle('看板 A 更新'), true);
+      assert.equal(b1.state.version, prevVersion + 1);
+      await b1.flushPersist();
+
+      const loadedA = await store.loadBoardState('board_a');
+      assert.equal(loadedA?.title, '看板 A 更新');
+
+      // Cancelling pending persist prevents recreating a deleted board
+      b2.setTitle('待取消保存');
+      b2.cancelPendingPersist();
+      assert.equal(await store.deleteBoard('board_b'), true);
+      assert.equal(await store.deleteBoard('board_b'), false);
+
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      boards = await store.listBoards();
+      assert.equal(boards.length, 1);
+      assert.equal(boards[0].id, 'board_a');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('imports .syncspace.json project files, hydrates image dataUrl into blobs, and preserves history order', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'syncspace-import-'));
+    try {
+      const store = new BoardStore(tmpDir);
+      const tinyPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      const now = Date.now();
+      const imported = await BoardEngine.importFromProject(store, {
+        format: 'syncspace-board',
+        schemaVersion: 1,
+        exportedAt: now,
+        board: {
+          title: '导入测试看板',
+          stageRect: { x: 0, y: 0, w: 1440, h: 900 },
+          elements: {
+            n1: {
+              id: 'n1',
+              type: 'box',
+              x: 80,
+              y: 80,
+              w: 160,
+              h: 56,
+              z: 1,
+              author: 'ai',
+              updatedAt: now,
+              label: '节点一',
+              color: 'blue',
+            },
+            img1: {
+              id: 'img1',
+              type: 'image',
+              x: 280,
+              y: 80,
+              w: 200,
+              h: 160,
+              z: 2,
+              author: 'human',
+              updatedAt: now,
+              dataUrl: tinyPng,
+              naturalW: 1,
+              naturalH: 1,
+              caption: '内联图片',
+            },
+          },
+          order: ['n1', 'img1'],
+        },
+        history: [
+          {
+            id: 'h_new',
+            boardId: 'old_board',
+            kind: 'full_board',
+            title: '最新快照',
+            summary: 'newest',
+            tags: ['tag'],
+            author: 'human',
+            createdAt: now,
+            elementCount: 1,
+            elements: [],
+          },
+          {
+            id: 'h_old',
+            boardId: 'old_board',
+            kind: 'full_board',
+            title: '较早快照',
+            summary: 'oldest',
+            tags: ['tag'],
+            author: 'ai',
+            createdAt: now - 1000,
+            elementCount: 1,
+            elements: [],
+          },
+        ],
+      });
+
+      assert.equal(imported.state.title, '导入测试看板');
+      assert.deepEqual(imported.state.order, ['n1', 'img1']);
+      const imgEl = imported.state.elements.img1;
+      assert.equal(imgEl.type, 'image');
+      if (imgEl.type === 'image') {
+        assert.ok(imgEl.blobHash && imgEl.blobHash.endsWith('.png'));
+        assert.equal(imgEl.dataUrl, undefined);
+        assert.equal(imgEl.loadStatus, 'ready');
+        const blobPath = await store.getBlobPath(imported.state.id, imgEl.blobHash);
+        assert.ok(blobPath);
+      }
+
+      assert.equal(imported.history.length, 2);
+      assert.equal(imported.history[0].id, 'h_new');
+      assert.equal(imported.history[1].id, 'h_old');
+      assert.equal(imported.history[0].boardId, imported.state.id);
+
+      const persisted = await store.loadBoardState(imported.state.id);
+      assert.equal(persisted?.title, '导入测试看板');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('creates interactive widgets, persists state updates, respects human lock, and supports undo/redo', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'syncspace-widget-'));
+    try {
+      const store = new BoardStore(tmpDir);
+      const engine = await BoardEngine.loadOrCreate(store, 'w_board', '微组件测试');
+      const ops = parseSyncDSL(`
+        widget w1 plot "阻尼振荡" @64,120 w=520 h=384 #blue <<<
+        {"kind":"plot","xRange":[0,10],"params":[{"name":"zeta","min":0,"max":1,"defaultValue":0.2}],"curves":[{"label":"y","expr":"exp(-zeta*x)*cos(2*x)"}]}
+        >>>
+      `);
+      const res = engine.applyOps(ops, 'ai', 'batch_w1');
+      assert.equal(res.createdIds[0], 'w1');
+
+      const w1 = engine.state.elements.w1;
+      assert.equal(w1.type, 'widget');
+      if (w1.type === 'widget') {
+        assert.deepEqual(w1.state.params, { zeta: 0.2 });
+
+        // Human updates slider param and persists
+        engine.upsertElement({ ...w1, state: { params: { zeta: 0.65 } } }, 'human');
+        await engine.flushPersist();
+
+        const reloaded = await BoardEngine.loadOrCreate(store, 'w_board');
+        const reloadedW1 = reloaded.state.elements.w1;
+        assert.equal(reloadedW1.type, 'widget');
+        if (reloadedW1.type === 'widget') {
+          assert.deepEqual(reloadedW1.state.params, { zeta: 0.65 });
+        }
+
+        // Undo restores previous param state; Redo reapplies it
+        assert.equal(engine.undo(), true);
+        const undone = engine.state.elements.w1;
+        if (undone.type === 'widget') {
+          assert.deepEqual(undone.state.params, { zeta: 0.2 });
+        }
+        assert.equal(engine.redo(), true);
+        const redone = engine.state.elements.w1;
+        if (redone.type === 'widget') {
+          assert.deepEqual(redone.state.params, { zeta: 0.65 });
+        }
+
+        // Human soft lock prevents AI overwrite of widget
+        engine.lock(['w1'], 'human');
+        const blocked = engine.applyOps(
+          parseSyncDSL(`
+            widget w1 plot "AI试图覆盖" @64,120 <<<
+            {"kind":"plot","xRange":[0,5],"params":[],"curves":[{"expr":"x"}]}
+            >>>
+          `),
+          'ai',
+          'batch_w2'
+        );
+        assert.deepEqual(blocked.skippedLockedIds, ['w1']);
+        assert.equal(engine.state.elements.w1.type === 'widget' && engine.state.elements.w1.title, '阻尼振荡');
+      }
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

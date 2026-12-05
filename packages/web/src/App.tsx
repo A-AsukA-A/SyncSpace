@@ -4,17 +4,22 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Code2,
   Download,
+  FileJson,
   FileText,
   Image as ImageIcon,
   Info,
   LayoutGrid,
   Mouse,
+  Pencil,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
   Undo2,
+  Upload,
+  X,
 } from 'lucide-react';
 import type {
   BoardElement,
@@ -41,6 +46,7 @@ import {
 import { AICursorOverlay } from './components/AICursorOverlay';
 import { AmbientParticlesCanvas } from './components/AmbientParticlesCanvas';
 import { BoardNodeCard } from './components/BoardNodeCard';
+import { CardErrorBoundary } from './components/ErrorBoundary';
 import { CanvasSkeletonOverlay } from './components/CanvasSkeletonOverlay';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { SettingsPopover } from './components/SettingsPopover';
@@ -49,7 +55,13 @@ import { ToolDock, type ActiveTool } from './components/ToolDock';
 import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
 import { SelectionToolbar } from './components/SelectionToolbar';
 import { LightboxModal } from './components/LightboxModal';
-import { downloadMarkdownFile, exportBoardToPng } from './utils/export-board';
+import {
+  downloadMarkdownFile,
+  downloadProjectJsonFile,
+  downloadSvgFile,
+  exportBoardToPng,
+  parseSyncSpaceProjectFile,
+} from './utils/export-board';
 
 export interface SyncSpaceBridge {
   getState: () => BoardState | null;
@@ -252,6 +264,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const boardsMenuRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const thinkingInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tool, setTool] = useState<ActiveTool>('select');
@@ -271,10 +284,15 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
   const [boardsMenuOpen, setBoardsMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
+  const [exportingSvg, setExportingSvg] = useState(false);
+  const [exportingProject, setExportingProject] = useState(false);
   const [inspectedMediaId, setInspectedMediaId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [creatingBoard, setCreatingBoard] = useState(false);
   const [newBoardTitle, setNewBoardTitle] = useState('');
+  const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
+  const [renameBoardTitle, setRenameBoardTitle] = useState('');
+  const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null);
   const [recentAiPulse, setRecentAiPulse] = useState(false);
 
   const stateRef = useRef(state);
@@ -293,7 +311,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
     if (!primarySelectedId || !state?.elements[primarySelectedId]) return null;
     const el = state.elements[primarySelectedId];
     if (el.type === 'box' || el.type === 'ellipse') return el.label.slice(0, 14);
-    if (el.type === 'card' || el.type === 'frame' || el.type === 'step') return el.title.slice(0, 14);
+    if (el.type === 'card' || el.type === 'frame' || el.type === 'step' || el.type === 'widget') return el.title.slice(0, 14);
     if (el.type === 'svg') return (el.title || '板书图示').slice(0, 14);
     if (el.type === 'formula') return (el.caption || el.tex).slice(0, 14);
     if (el.type === 'text') return el.text.slice(0, 14);
@@ -304,6 +322,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
     aiStatus.phase === 'thinking' ||
     aiStatus.phase === 'drawing' ||
     aiStatus.phase === 'replanning' ||
+    aiStatus.phase === 'reviewing' ||
     aiStatus.phase === 'archiving';
 
   const isAiActiveRef = useRef(isAiActive);
@@ -586,6 +605,8 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
       if (boardsMenuRef.current && boardsMenuRef.current.contains(e.target as Node)) return;
       setBoardsMenuOpen(false);
       setCreatingBoard(false);
+      setRenamingBoardId(null);
+      setConfirmDeleteBoardId(null);
     };
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
@@ -601,6 +622,28 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [exportMenuOpen]);
+
+  const handleImportProjectFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const project = parseSyncSpaceProjectFile(text);
+        if (!project) {
+          pushToast('error', '工程文件格式无效，请选择 .syncspace.json 文件');
+          return;
+        }
+        send({ type: 'board_import', project });
+        setSelectedIds(new Set());
+        setInspectedMediaId(null);
+      } catch {
+        pushToast('error', '读取工程文件失败');
+      }
+    },
+    [pushToast, send]
+  );
 
   // Helper: duplicate one or more selected elements cleanly
   const duplicateElements = useCallback(
@@ -654,7 +697,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
 
       const first = curr.elements[ids[0]];
       const label =
-        first?.type === 'card' || first?.type === 'frame' || first?.type === 'step'
+        first?.type === 'card' || first?.type === 'frame' || first?.type === 'step' || first?.type === 'widget'
           ? first.title
           : first?.type === 'svg'
           ? first.title || '板书图示'
@@ -1308,7 +1351,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
             ? e.text
             : e.type === 'box' || e.type === 'ellipse'
             ? e.label
-            : e.type === 'card' || e.type === 'frame' || e.type === 'step'
+            : e.type === 'card' || e.type === 'frame' || e.type === 'step' || e.type === 'widget'
             ? e.title
             : e.type === 'svg'
             ? e.title || 'illustration'
@@ -1356,6 +1399,8 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
       ? aiStatus.message || '实时绘制中...'
       : aiStatus.phase === 'replanning'
       ? '热注入重规划...'
+      : aiStatus.phase === 'reviewing'
+      ? aiStatus.message || '视觉自检中...'
       : aiStatus.phase === 'archiving'
       ? aiStatus.message || '归档历史中...'
       : aiStatus.phase === 'listening'
@@ -1501,6 +1546,8 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
             onClick={() => {
               setBoardsMenuOpen((v) => !v);
               setCreatingBoard(false);
+              setRenamingBoardId(null);
+              setConfirmDeleteBoardId(null);
             }}
             style={{
               padding: '4px 8px',
@@ -1524,7 +1571,11 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
               <span
                 title={
                   telemetry.lastOutputTokens > 0
-                    ? `本轮输出 ${telemetry.lastOutputTokens} tokens · 执行 ${telemetry.lastOpsCount} 条原语 · 首字 ${telemetry.lastTtftMs}ms`
+                    ? `本轮输出 ${telemetry.lastOutputTokens} tokens · 执行 ${telemetry.lastOpsCount} 条原语 · 首字 ${telemetry.lastTtftMs}ms${
+                        telemetry.lastSelfCheckRan
+                          ? ` ｜ 视觉自检 ${telemetry.lastSelfCheckDurationMs ?? 0}ms · ${(telemetry.lastSelfCheckInputTokens ?? 0) + (telemetry.lastSelfCheckOutputTokens ?? 0)} tokens`
+                          : ''
+                      }`
                     : undefined
                 }
                 style={{
@@ -1549,7 +1600,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
               position: 'absolute',
               top: 44,
               left: 0,
-              width: 248,
+              width: 276,
               borderRadius: 20,
               padding: 7,
               zIndex: 90,
@@ -1559,33 +1610,206 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
             <div style={{ fontSize: 11, fontWeight: 600, color: '#717580', padding: '5px 10px' }}>
               看板空间
             </div>
-            {boards.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                className="con-btn"
-                onClick={() => {
-                  send({ type: 'board_switch', boardId: b.id });
-                  setInspectedMediaId(null);
-                  setBoardsMenuOpen(false);
-                }}
-                style={{
-                  width: '100%',
-                  justifyContent: 'space-between',
-                  padding: '7.5px 10px',
-                  borderRadius: 10,
-                  background: b.id === state?.id ? '#F3F7FF' : 'transparent',
-                  color: b.id === state?.id ? '#1A5FD1' : '#121317',
-                }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {b.title}
-                </span>
-                <span style={{ fontSize: 11, color: '#717580', fontVariantNumeric: 'tabular-nums' }}>
-                  {b.elementCount}
-                </span>
-              </button>
-            ))}
+            <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {boards.map((b) => {
+                const isActive = b.id === state?.id;
+                if (renamingBoardId === b.id) {
+                  return (
+                    <form
+                      key={b.id}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = renameBoardTitle.trim().slice(0, 80);
+                        if (clean) {
+                          send({ type: 'board_rename', boardId: b.id, title: clean });
+                        }
+                        setRenamingBoardId(null);
+                      }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 4px' }}
+                    >
+                      <input
+                        autoFocus
+                        value={renameBoardTitle}
+                        onChange={(e) => setRenameBoardTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setRenamingBoardId(null);
+                          }
+                        }}
+                        maxLength={80}
+                        placeholder="输入看板名称"
+                        className="con-input"
+                        style={{ flex: 1, minWidth: 0, padding: '5px 9px', fontSize: 12.5, borderRadius: 8 }}
+                      />
+                      <button
+                        type="submit"
+                        className="con-btn con-board-action-btn"
+                        aria-label="确认重命名"
+                        title="确认"
+                        style={{ color: '#1A5FD1', background: '#F3F7FF' }}
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="con-btn con-board-action-btn"
+                        aria-label="取消重命名"
+                        title="取消"
+                        onClick={() => setRenamingBoardId(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </form>
+                  );
+                }
+
+                if (confirmDeleteBoardId === b.id) {
+                  return (
+                    <div
+                      key={b.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        padding: '6px 8px',
+                        borderRadius: 10,
+                        background: 'rgba(217, 48, 37, 0.06)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#B3261E',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          删除「{b.title}」？
+                        </div>
+                        {boards.length <= 1 && (
+                          <div style={{ fontSize: 10.5, color: '#717580' }}>
+                            删除后将自动新建空白看板
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="con-btn"
+                        onClick={() => {
+                          send({ type: 'board_delete', boardId: b.id });
+                          if (isActive) {
+                            setSelectedIds(new Set());
+                            setInspectedMediaId(null);
+                          }
+                          setConfirmDeleteBoardId(null);
+                        }}
+                        style={{
+                          padding: '4px 9px',
+                          borderRadius: 7,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          background: '#D93025',
+                          color: '#FFFFFF',
+                          flexShrink: 0,
+                        }}
+                      >
+                        删除
+                      </button>
+                      <button
+                        type="button"
+                        className="con-btn con-board-action-btn"
+                        aria-label="取消删除"
+                        title="取消"
+                        onClick={() => setConfirmDeleteBoardId(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={b.id}
+                    className="con-board-row"
+                    style={{
+                      background: isActive ? '#F3F7FF' : 'transparent',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="con-btn"
+                      onClick={() => {
+                        send({ type: 'board_switch', boardId: b.id });
+                        setSelectedIds(new Set());
+                        setInspectedMediaId(null);
+                        setBoardsMenuOpen(false);
+                      }}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        justifyContent: 'space-between',
+                        padding: '7.5px 8px 7.5px 10px',
+                        borderRadius: 10,
+                        background: 'transparent',
+                        color: isActive ? '#1A5FD1' : '#121317',
+                      }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {b.title}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: '#717580',
+                          fontVariantNumeric: 'tabular-nums',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {b.elementCount}
+                      </span>
+                    </button>
+                    <div className="con-board-row-actions">
+                      <button
+                        type="button"
+                        className="con-btn con-board-action-btn"
+                        aria-label={`重命名 ${b.title}`}
+                        title="重命名"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCreatingBoard(false);
+                          setConfirmDeleteBoardId(null);
+                          setRenamingBoardId(b.id);
+                          setRenameBoardTitle(b.title);
+                        }}
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="con-btn con-board-action-btn"
+                        data-danger="true"
+                        aria-label={`删除 ${b.title}`}
+                        title="删除"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCreatingBoard(false);
+                          setRenamingBoardId(null);
+                          setConfirmDeleteBoardId(b.id);
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
             <div style={{ height: 1, background: 'rgba(33, 34, 38, 0.06)', margin: '5px 6px' }} />
 
             {creatingBoard ? (
@@ -1625,6 +1849,8 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
                 type="button"
                 className="con-btn"
                 onClick={() => {
+                  setRenamingBoardId(null);
+                  setConfirmDeleteBoardId(null);
                   setNewBoardTitle('');
                   setCreatingBoard(true);
                 }}
@@ -1640,6 +1866,26 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
                 新建空白看板
               </button>
             )}
+
+            <button
+              type="button"
+              className="con-btn"
+              onClick={() => {
+                setBoardsMenuOpen(false);
+                importFileInputRef.current?.click();
+              }}
+              style={{
+                width: '100%',
+                justifyContent: 'flex-start',
+                padding: '7.5px 10px',
+                borderRadius: 10,
+                color: '#121317',
+                marginTop: 2,
+              }}
+            >
+              <Upload size={13.5} color="#45474D" />
+              导入工程文件 (.syncspace.json)
+            </button>
 
             {!isBoardEmpty && (
               <button
@@ -1776,7 +2022,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
                   position: 'absolute',
                   top: 44,
                   right: 0,
-                  width: 212,
+                  width: 248,
                   borderRadius: 16,
                   padding: 5,
                   zIndex: 90,
@@ -1823,6 +2069,75 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
                     <ImageIcon size={14} color="#45474D" />
                     <span>{exportingPng ? '正在生成 PNG...' : '导出高清图片 (PNG)'}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="con-menu-item"
+                  disabled={exportingSvg}
+                  onClick={async () => {
+                    setExportMenuOpen(false);
+                    setExportingSvg(true);
+                    try {
+                      const ok = await downloadSvgFile(state, apiBase);
+                      if (ok) {
+                        pushToast('success', '已导出矢量图 (SVG)');
+                      } else {
+                        pushToast('warn', '已复制 SVG 代码至剪贴板');
+                      }
+                    } catch {
+                      pushToast('error', '导出 SVG 矢量图失败');
+                    } finally {
+                      setExportingSvg(false);
+                    }
+                  }}
+                  style={{ borderRadius: 10, color: '#121317' }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+                    <Code2 size={14} color="#45474D" />
+                    <span>{exportingSvg ? '正在生成 SVG...' : '导出矢量图 (SVG)'}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="con-menu-item"
+                  disabled={exportingProject}
+                  onClick={async () => {
+                    setExportMenuOpen(false);
+                    setExportingProject(true);
+                    try {
+                      const ok = await downloadProjectJsonFile(state, history, apiBase);
+                      if (ok) {
+                        pushToast('success', '已导出工程文件 (.syncspace.json)');
+                      } else {
+                        pushToast('warn', '已复制工程文件 JSON 至剪贴板');
+                      }
+                    } catch {
+                      pushToast('error', '导出工程文件失败');
+                    } finally {
+                      setExportingProject(false);
+                    }
+                  }}
+                  style={{ borderRadius: 10, color: '#121317' }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+                    <FileJson size={14} color="#45474D" />
+                    <span>{exportingProject ? '正在打包工程...' : '导出工程文件 (.syncspace.json)'}</span>
+                  </span>
+                </button>
+                <div style={{ height: 1, background: 'rgba(33, 34, 38, 0.06)', margin: '4px 6px' }} />
+                <button
+                  type="button"
+                  className="con-menu-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    importFileInputRef.current?.click();
+                  }}
+                  style={{ borderRadius: 10, color: '#121317' }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+                    <Upload size={14} color="#45474D" />
+                    <span>导入工程文件 (.syncspace.json)</span>
                   </span>
                 </button>
               </div>
@@ -1965,48 +2280,9 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
         {/* Layer 3: Omnimodal Spatial Elements */}
         {state &&
           orderedElements.map((el) => (
-            <BoardNodeCard
+            <CardErrorBoundary
               key={el.id}
               element={el}
-              boardId={state.id}
-              apiBase={apiBase}
-              zoom={camera.zoom}
-              selected={selectedIds.has(el.id)}
-              lockedByHuman={state.locks[el.id] === 'human'}
-              freshAi={freshAiIds.has(el.id)}
-              isStreamingTarget={isAiActive && streamToken.targetId === el.id}
-              interactive={tool === 'select'}
-              activeDragDelta={activeDrag && activeDrag.ids.has(el.id) ? activeDrag : null}
-              onNodePointerDown={handleNodePointerDown}
-              onLockStart={(id) => send({ type: 'lock', ids: [id] })}
-              onLockEnd={(id) => send({ type: 'unlock', ids: [id] })}
-              onResizeCommit={(elem, nextW, nextH) =>
-                send({
-                  type: 'upsert_element',
-                  element: { ...elem, w: nextW, h: nextH },
-                  triggerAi: false,
-                })
-              }
-              onTextCommit={(elem, nextText) => {
-                let updated: BoardElement = elem;
-                if (elem.type === 'text') updated = { ...elem, text: nextText };
-                else if (elem.type === 'box' || elem.type === 'ellipse') updated = { ...elem, label: nextText };
-                else if (elem.type === 'card' || elem.type === 'step') updated = { ...elem, body: nextText };
-                else if (elem.type === 'formula') updated = { ...elem, tex: nextText };
-                else if (elem.type === 'frame') updated = { ...elem, markdown: nextText };
-                send({
-                  type: 'upsert_element',
-                  element: updated,
-                  action: {
-                    kind: 'text_edit',
-                    summary: `用户修改了 ${elem.id} 的文字内容`,
-                    elementIds: [elem.id],
-                    targetIds: [elem.id],
-                    text: nextText,
-                  },
-                  triggerAi: true,
-                });
-              }}
               onDelete={(id) => {
                 send({ type: 'delete_elements', ids: [id], triggerAi: false });
                 setSelectedIds((prev) => {
@@ -2015,12 +2291,71 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
                   return next;
                 });
               }}
-              onRetryImage={(id) => send({ type: 'retry_image', id })}
-              onInspectMedia={(item) => setInspectedMediaId(item.id)}
-              onEditingChange={(id, isEditing) =>
-                setEditingNodeId((prev) => (isEditing ? id : prev === id ? null : prev))
-              }
-            />
+            >
+              <BoardNodeCard
+                element={el}
+                boardId={state.id}
+                apiBase={apiBase}
+                zoom={camera.zoom}
+                selected={selectedIds.has(el.id)}
+                lockedByHuman={state.locks[el.id] === 'human'}
+                freshAi={freshAiIds.has(el.id)}
+                isStreamingTarget={isAiActive && streamToken.targetId === el.id}
+                interactive={tool === 'select'}
+                activeDragDelta={activeDrag && activeDrag.ids.has(el.id) ? activeDrag : null}
+                onNodePointerDown={handleNodePointerDown}
+                onLockStart={(id) => send({ type: 'lock', ids: [id] })}
+                onLockEnd={(id) => send({ type: 'unlock', ids: [id] })}
+                onResizeCommit={(elem, nextW, nextH) =>
+                  send({
+                    type: 'upsert_element',
+                    element: { ...elem, w: nextW, h: nextH },
+                    triggerAi: false,
+                  })
+                }
+                onTextCommit={(elem, nextText) => {
+                  let updated: BoardElement = elem;
+                  if (elem.type === 'text') updated = { ...elem, text: nextText };
+                  else if (elem.type === 'box' || elem.type === 'ellipse') updated = { ...elem, label: nextText };
+                  else if (elem.type === 'card' || elem.type === 'step') updated = { ...elem, body: nextText };
+                  else if (elem.type === 'formula') updated = { ...elem, tex: nextText };
+                  else if (elem.type === 'frame') updated = { ...elem, markdown: nextText };
+                  send({
+                    type: 'upsert_element',
+                    element: updated,
+                    action: {
+                      kind: 'text_edit',
+                      summary: `用户修改了 ${elem.id} 的文字内容`,
+                      elementIds: [elem.id],
+                      targetIds: [elem.id],
+                      text: nextText,
+                    },
+                    triggerAi: true,
+                  });
+                }}
+                onDelete={(id) => {
+                  send({ type: 'delete_elements', ids: [id], triggerAi: false });
+                  setSelectedIds((prev) => {
+                    const next = new Set(prev);
+                    next.delete(id);
+                    return next;
+                  });
+                }}
+                onRetryImage={(id) => send({ type: 'retry_image', id })}
+                onInspectMedia={(item) => setInspectedMediaId(item.id)}
+                onEditingChange={(id, isEditing) =>
+                  setEditingNodeId((prev) => (isEditing ? id : prev === id ? null : prev))
+                }
+                onWidgetStateCommit={(elem, nextState) => {
+                  if (elem.type !== 'widget') return;
+                  send({
+                    type: 'upsert_element',
+                    element: { ...elem, state: nextState },
+                    triggerAi: false,
+                  });
+                }}
+              />
+            </CardErrorBoundary>
           ))}
 
         {/* Layer 1B: Native Raster / Bitmap Layers Above Diagrams */}
@@ -2401,6 +2736,7 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
       <SettingsPopover
         open={settingsOpen}
         config={config}
+        telemetry={telemetry}
         hostStatus={hostStatus}
         mcpCapabilities={mcpCapabilities}
         apiBase={apiBase}
@@ -2451,6 +2787,14 @@ export const App: React.FC<AppProps> = ({ embedded: embeddedProp, onMcpBridgeRea
           </div>
         ))}
       </div>
+
+      <input
+        ref={importFileInputRef}
+        type="file"
+        accept=".json,.syncspace.json,application/json"
+        style={{ display: 'none' }}
+        onChange={handleImportProjectFile}
+      />
     </div>
   );
 };

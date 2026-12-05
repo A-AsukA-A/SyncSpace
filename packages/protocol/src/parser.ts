@@ -1,9 +1,18 @@
 import type {
   BoardOp,
+  PlotCurveSpec,
+  PlotWidgetSpec,
   Point,
   PositionSpec,
   RasterBrushKind,
   RasterOp,
+  StepperStageSpec,
+  StepperWidgetSpec,
+  TableColumnSpec,
+  TableWidgetSpec,
+  WidgetKind,
+  WidgetParamSpec,
+  WidgetSpec,
 } from './types.js';
 
 /**
@@ -177,7 +186,7 @@ function parseTtlMs(v?: string): number | undefined {
 function normalizeSyncDslLine(rawLine: string): string {
   let line = rawLine.trim();
   // Strip accidental markdown list bullets like "- box b1 ..."
-  line = line.replace(/^[-*•]\s+(?=(?:t|text|card|frame|doc|box|rect|ell|ellipse|oval|path|pen|formula|eq|math|svg|sketch|step|img|image|->|<->|arr|arrow|cir|circle|ul|hl|ptr|point|focus|rlayer|raster|brush|grad|heat|fill|erase|mask|crop|m|move|s|style|txt|rm|del|layout|snap|arch|archive)\b)/i, '');
+  line = line.replace(/^[-*•]\s+(?=(?:t|text|card|frame|doc|reply|box|rect|ell|ellipse|oval|path|pen|formula|eq|math|svg|sketch|step|widget|img|image|->|<->|arr|arrow|cir|circle|ul|hl|ptr|point|focus|rlayer|raster|brush|grad|heat|fill|erase|mask|crop|m|move|s|style|txt|rm|del|layout|snap|arch|archive)\b)/i, '');
   // Normalize LLM coordinate variants outside quotes: "@ (120, 240)" / "@(120, 240)" -> "@120,240"
   let out = '';
   let inQuotes = false;
@@ -356,16 +365,18 @@ export function parseSingleLine(rawLine: string): BoardOp | null {
     };
   }
 
-  // frame <id> "<title>" [@pos] [w=480] [h=360] [kind=doc|stage|group] [#color]
+  // frame <id> "<title>" [@pos] [w=480] [h=360] [kind=doc|stage|group|reply] [#color]
   if (cmd === 'frame') {
     if (tokens.length < 3) return null;
     const id = tokens[1];
     const title = unquote(tokens[2]);
     const mods = parseModifiers(tokens.slice(3));
-    const kind = (mods.kv.kind || (mods.flags.has('doc') ? 'doc' : undefined)) as
+    const kind = (mods.kv.kind ||
+      (mods.flags.has('doc') ? 'doc' : mods.flags.has('reply') ? 'reply' : undefined)) as
       | 'doc'
       | 'stage'
       | 'group'
+      | 'reply'
       | undefined;
     return {
       op: 'frame',
@@ -374,13 +385,13 @@ export function parseSingleLine(rawLine: string): BoardOp | null {
       pos: mods.pos ?? { kind: 'auto' },
       w: parseNum(mods.kv.w),
       h: parseNum(mods.kv.h),
-      kind: kind && ['doc', 'stage', 'group'].includes(kind) ? kind : 'group',
+      kind: kind && ['doc', 'stage', 'group', 'reply'].includes(kind) ? kind : 'group',
       color: mods.color,
     };
   }
 
-  // inline single-line doc: doc <frame_id> "markdown..." or doc <frame_id> +"append"
-  if (cmd === 'doc') {
+  // inline single-line doc or reply: doc <frame_id> "markdown..." or reply <id> "markdown..."
+  if (cmd === 'doc' || cmd === 'reply') {
     if (tokens.length < 3) return null;
     const target = tokens[1];
     const rest = tokens.slice(2);
@@ -845,6 +856,7 @@ export function parseSingleLine(rawLine: string): BoardOp | null {
  */
 export class StreamingDSLParser {
   private buffer = '';
+  private replySeq = 0;
   private activeDoc: {
     id: string;
     frameId: string;
@@ -862,6 +874,17 @@ export class StreamingDSLParser {
     started: boolean;
     append: boolean;
   } | null = null;
+  private activeWidget: {
+    id: string;
+    widgetKind?: WidgetKind;
+    title?: string;
+    pos: PositionSpec;
+    w?: number;
+    h?: number;
+    color?: string;
+    started: boolean;
+    lines: string[];
+  } | null = null;
 
   feed(chunk: string): BoardOp[] {
     this.buffer += chunk;
@@ -872,7 +895,7 @@ export class StreamingDSLParser {
       const line = this.buffer.slice(0, newlineIdx).replace(/\r$/, '');
       this.buffer = this.buffer.slice(newlineIdx + 1);
       const emitted = this.processLine(line);
-      if (emitted) ops.push(emitted);
+      if (emitted.length > 0) ops.push(...emitted);
       newlineIdx = this.buffer.indexOf('\n');
     }
 
@@ -907,61 +930,85 @@ export class StreamingDSLParser {
     const ops: BoardOp[] = [];
     if (this.buffer.trim().length > 0) {
       const emitted = this.processLine(this.buffer.replace(/\r$/, ''));
-      if (emitted) ops.push(emitted);
+      if (emitted.length > 0) ops.push(...emitted);
+    }
+    if (this.activeWidget && this.activeWidget.lines.length > 0) {
+      const finalized = finalizeWidgetOp(this.activeWidget);
+      if (finalized) ops.push(finalized);
     }
     this.buffer = '';
     this.activeDoc = null;
     this.activeSvg = null;
+    this.activeWidget = null;
     return ops;
   }
 
-  private processLine(line: string): BoardOp | null {
+  private processLine(line: string): BoardOp[] {
     const trimmed = line.trim();
 
     if (this.activeDoc) {
       if (!this.activeDoc.midLine && trimmed === '>>>') {
         this.activeDoc = null;
-        return null;
+        return [];
       }
       if (!this.activeDoc.midLine && !this.activeDoc.started && trimmed === '<<<') {
         this.activeDoc.started = true;
-        return null;
+        return [];
       }
       const wasMidLine = this.activeDoc.midLine;
       const isFirstChunk = !wasMidLine && !this.activeDoc.started && !this.activeDoc.append;
       this.activeDoc.started = true;
       this.activeDoc.midLine = false;
-      return {
-        op: 'doc',
-        id: this.activeDoc.id,
-        frameId: this.activeDoc.frameId,
-        markdown: `${line}\n`,
-        append: wasMidLine || !isFirstChunk,
-      };
+      return [
+        {
+          op: 'doc',
+          id: this.activeDoc.id,
+          frameId: this.activeDoc.frameId,
+          markdown: `${line}\n`,
+          append: wasMidLine || !isFirstChunk,
+        },
+      ];
     }
 
     if (this.activeSvg) {
       if (trimmed === '>>>') {
         this.activeSvg = null;
-        return null;
+        return [];
       }
       if (!this.activeSvg.started && trimmed === '<<<') {
         this.activeSvg.started = true;
-        return null;
+        return [];
       }
       const append = this.activeSvg.started || this.activeSvg.append;
       this.activeSvg.started = true;
-      return {
-        op: 'svg',
-        id: this.activeSvg.id,
-        title: this.activeSvg.title,
-        markup: `${line}\n`,
-        append,
-        pos: this.activeSvg.pos,
-        w: this.activeSvg.w,
-        h: this.activeSvg.h,
-        color: this.activeSvg.color,
-      };
+      return [
+        {
+          op: 'svg',
+          id: this.activeSvg.id,
+          title: this.activeSvg.title,
+          markup: `${line}\n`,
+          append,
+          pos: this.activeSvg.pos,
+          w: this.activeSvg.w,
+          h: this.activeSvg.h,
+          color: this.activeSvg.color,
+        },
+      ];
+    }
+
+    if (this.activeWidget) {
+      if (trimmed === '>>>') {
+        const finalized = finalizeWidgetOp(this.activeWidget);
+        this.activeWidget = null;
+        return finalized ? [finalized] : [];
+      }
+      if (!this.activeWidget.started && trimmed === '<<<') {
+        this.activeWidget.started = true;
+        return [];
+      }
+      this.activeWidget.started = true;
+      this.activeWidget.lines.push(line);
+      return [];
     }
 
     // Check if entering a multi-line doc block:
@@ -985,29 +1032,189 @@ export class StreamingDSLParser {
         midLine: false,
       };
       if (!append) {
-        return {
-          op: 'doc',
-          id,
-          frameId,
-          markdown: '',
-          append: false,
-        };
+        return [
+          {
+            op: 'doc',
+            id,
+            frameId,
+            markdown: '',
+            append: false,
+          },
+        ];
       }
-      return null;
+      return [];
+    }
+
+    const normalized = normalizeSyncDslLine(line);
+    const blockTokens = tokenizeLine(normalized);
+
+    // Check reply block or inline reply:
+    //   reply [<id>] ["<optional title>"] [@pos] [w=720] [h=640] [#color] <<<
+    //   reply <id> +<<<
+    //   reply [<id>] [@pos] [w=720] (followed by <<< on next line)
+    //   reply <id> "inline markdown..." | reply <id> +"append..."
+    if (blockTokens.length >= 1 && blockTokens[0].toLowerCase() === 'reply') {
+      const lastTok = blockTokens[blockTokens.length - 1];
+      const marker = lastTok === '<<<' || lastTok === '+<<<' ? lastTok : null;
+
+      if (marker) {
+        const append = marker === '+<<<';
+        const argTokens = blockTokens.slice(1, -1);
+        const hasExplicitId =
+          argTokens.length > 0 &&
+          !isQuoted(argTokens[0]) &&
+          !argTokens[0].startsWith('@') &&
+          !argTokens[0].startsWith('#') &&
+          !argTokens[0].includes('=');
+        const id = hasExplicitId ? argTokens[0] : `reply_${++this.replySeq}`;
+        const mods = parseModifiers(hasExplicitId ? argTokens.slice(1) : argTokens);
+
+        this.activeDoc = {
+          id,
+          frameId: id,
+          started: true,
+          append,
+          midLine: false,
+        };
+
+        if (append) {
+          return [];
+        }
+
+        return [
+          {
+            op: 'frame',
+            id,
+            title: mods.extraStrings[0] ?? '',
+            kind: 'reply',
+            pos: mods.pos ?? { kind: 'auto' },
+            w: parseNum(mods.kv.w),
+            h: parseNum(mods.kv.h),
+            color: mods.color,
+          },
+        ];
+      }
+
+      // Inline reply (<id> "<text>" or <id> +"<append>" or <id> "<title>" "<text>")
+      const hasInlineText = blockTokens.slice(1).some((t) => isQuoted(t) || t.startsWith('+"'));
+      if (hasInlineText && blockTokens.length >= 3) {
+        const appendTok = blockTokens.slice(2).find((t) => t.startsWith('+"'));
+        if (appendTok) {
+          return [
+            {
+              op: 'doc',
+              id: blockTokens[1],
+              frameId: blockTokens[1],
+              markdown: unquote(appendTok.slice(1)),
+              append: true,
+            },
+          ];
+        }
+        const id = blockTokens[1];
+        const mods = parseModifiers(blockTokens.slice(2));
+        if (mods.extraStrings.length > 0) {
+          const hasTitle = mods.extraStrings.length >= 2;
+          const title = hasTitle ? mods.extraStrings[0] : '';
+          const markdown = hasTitle ? mods.extraStrings[1] : mods.extraStrings[0];
+          return [
+            {
+              op: 'frame',
+              id,
+              title,
+              kind: 'reply',
+              pos: mods.pos ?? { kind: 'auto' },
+              w: parseNum(mods.kv.w),
+              h: parseNum(mods.kv.h),
+              color: mods.color,
+            },
+            {
+              op: 'doc',
+              id,
+              frameId: id,
+              markdown,
+              append: false,
+            },
+          ];
+        }
+      }
+
+      // Bare `reply [<id>] [@pos] [w=720]` followed by `<<<` on the next line
+      if (!hasInlineText) {
+        const argTokens = blockTokens.slice(1);
+        const hasExplicitId =
+          argTokens.length > 0 &&
+          !argTokens[0].startsWith('@') &&
+          !argTokens[0].startsWith('#') &&
+          !argTokens[0].includes('=');
+        const id = hasExplicitId ? argTokens[0] : `reply_${++this.replySeq}`;
+        const mods = parseModifiers(hasExplicitId ? argTokens.slice(1) : argTokens);
+
+        this.activeDoc = {
+          id,
+          frameId: id,
+          started: false,
+          append: false,
+          midLine: false,
+        };
+        return [
+          {
+            op: 'frame',
+            id,
+            title: '',
+            kind: 'reply',
+            pos: mods.pos ?? { kind: 'auto' },
+            w: parseNum(mods.kv.w),
+            h: parseNum(mods.kv.h),
+            color: mods.color,
+          },
+        ];
+      }
+    }
+
+    // Check if entering a multi-line widget block:
+    //   widget w1 plot "Wave Interference" @64,144 w=520 h=384 #blue <<<
+    if (
+      blockTokens.length >= 2 &&
+      blockTokens[0].toLowerCase() === 'widget'
+    ) {
+      const lastTok = blockTokens[blockTokens.length - 1];
+      const hasOpenMarker = lastTok === '<<<';
+      const id = blockTokens[1];
+      const tailTokens = hasOpenMarker ? blockTokens.slice(2, -1) : blockTokens.slice(2);
+      const kindIdx = tailTokens.findIndex((t) =>
+        ['plot', 'table', 'stepper'].includes(t.toLowerCase())
+      );
+      const widgetKind =
+        kindIdx >= 0 ? (tailTokens[kindIdx].toLowerCase() as WidgetKind) : undefined;
+      const modTokens =
+        kindIdx >= 0
+          ? tailTokens.filter((_, idx) => idx !== kindIdx)
+          : tailTokens;
+      const mods = parseModifiers(modTokens);
+      this.activeWidget = {
+        id,
+        widgetKind,
+        title: mods.extraStrings[0] || mods.kv.title,
+        pos: mods.pos ?? { kind: 'auto' },
+        w: parseNum(mods.kv.w),
+        h: parseNum(mods.kv.h),
+        color: mods.color,
+        started: hasOpenMarker,
+        lines: [],
+      };
+      return [];
     }
 
     // Check if entering a multi-line svg / sketch block:
     //   svg fig1 ["Title"] [@64,144] [w=460] [h=264] [#color] <<<
-    const normalized = normalizeSyncDslLine(line);
-    const svgTokens = tokenizeLine(normalized);
     if (
-      svgTokens.length >= 3 &&
-      (svgTokens[0].toLowerCase() === 'svg' || svgTokens[0].toLowerCase() === 'sketch') &&
-      (svgTokens[svgTokens.length - 1] === '<<<' || svgTokens[svgTokens.length - 1] === '+<<<')
+      blockTokens.length >= 3 &&
+      (blockTokens[0].toLowerCase() === 'svg' || blockTokens[0].toLowerCase() === 'sketch') &&
+      (blockTokens[blockTokens.length - 1] === '<<<' || blockTokens[blockTokens.length - 1] === '+<<<')
     ) {
-      const id = svgTokens[1];
-      const append = svgTokens[svgTokens.length - 1] === '+<<<';
-      const mods = parseModifiers(svgTokens.slice(2, -1));
+      const id = blockTokens[1];
+      const append = blockTokens[blockTokens.length - 1] === '+<<<';
+      const mods = parseModifiers(blockTokens.slice(2, -1));
       this.activeSvg = {
         id,
         title: mods.extraStrings[0],
@@ -1018,10 +1225,11 @@ export class StreamingDSLParser {
         started: false,
         append,
       };
-      return null;
+      return [];
     }
 
-    return parseSingleLine(line);
+    const single = parseSingleLine(line);
+    return single ? [single] : [];
   }
 }
 
@@ -1029,4 +1237,233 @@ export function parseSyncDSL(text: string): BoardOp[] {
   const parser = new StreamingDSLParser();
   const ops = parser.feed(text);
   return ops.concat(parser.flush());
+}
+
+function finalizeWidgetOp(active: {
+  id: string;
+  widgetKind?: WidgetKind;
+  title?: string;
+  pos: PositionSpec;
+  w?: number;
+  h?: number;
+  color?: string;
+  lines: string[];
+}): Extract<BoardOp, { op: 'widget' }> | null {
+  const rawJsonText = active.lines.join('\n').trim();
+  if (!rawJsonText) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  const spec = normalizeWidgetSpec(obj, active.widgetKind);
+  if (!spec) return null;
+
+  const jsonTitle = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const defaultTitle =
+    spec.kind === 'plot'
+      ? '参数函数演示'
+      : spec.kind === 'table'
+      ? '对比数据表'
+      : '步骤推演器';
+
+  return {
+    op: 'widget',
+    id: active.id,
+    widgetKind: spec.kind,
+    title: active.title || jsonTitle || defaultTitle,
+    spec,
+    pos: active.pos,
+    w: active.w,
+    h: active.h,
+    color: active.color,
+  };
+}
+
+export function normalizeWidgetSpec(
+  obj: Record<string, unknown>,
+  fallbackKind?: WidgetKind
+): WidgetSpec | null {
+  const rawKind = typeof obj.kind === 'string' ? obj.kind.toLowerCase() : undefined;
+  const kind: WidgetKind | undefined =
+    rawKind === 'plot' || rawKind === 'table' || rawKind === 'stepper'
+      ? rawKind
+      : fallbackKind;
+  if (!kind) return null;
+
+  const caption = typeof obj.caption === 'string' && obj.caption.trim() ? obj.caption.trim() : undefined;
+
+  if (kind === 'plot') {
+    const rawX = Array.isArray(obj.xRange) ? obj.xRange.map(Number) : [-5, 5];
+    const xMin = Number.isFinite(rawX[0]) ? rawX[0] : -5;
+    const xMax = Number.isFinite(rawX[1]) && rawX[1] > xMin ? rawX[1] : xMin + 10;
+
+    let yRange: [number, number] | undefined;
+    if (Array.isArray(obj.yRange) && obj.yRange.length >= 2) {
+      const yMin = Number(obj.yRange[0]);
+      const yMax = Number(obj.yRange[1]);
+      if (Number.isFinite(yMin) && Number.isFinite(yMax) && yMax > yMin) {
+        yRange = [yMin, yMax];
+      }
+    }
+
+    const params: WidgetParamSpec[] = [];
+    if (Array.isArray(obj.params)) {
+      for (const p of obj.params) {
+        if (!p || typeof p !== 'object') continue;
+        const po = p as Record<string, unknown>;
+        const name = typeof po.name === 'string' ? po.name.trim() : '';
+        if (!name) continue;
+        const min = Number.isFinite(Number(po.min)) ? Number(po.min) : 0;
+        const maxCandidate = Number.isFinite(Number(po.max)) ? Number(po.max) : min + 10;
+        const max = maxCandidate > min ? maxCandidate : min + 1;
+        const step = Number.isFinite(Number(po.step)) && Number(po.step) > 0 ? Number(po.step) : undefined;
+        const rawDef = Number.isFinite(Number(po.defaultValue)) ? Number(po.defaultValue) : (min + max) / 2;
+        const defaultValue = Math.min(max, Math.max(min, rawDef));
+        params.push({
+          name,
+          label: typeof po.label === 'string' && po.label.trim() ? po.label.trim() : undefined,
+          min,
+          max,
+          step,
+          defaultValue,
+        });
+      }
+    }
+
+    const curves: PlotCurveSpec[] = [];
+    if (Array.isArray(obj.curves)) {
+      for (const c of obj.curves) {
+        if (!c || typeof c !== 'object') continue;
+        const co = c as Record<string, unknown>;
+        const expr = typeof co.expr === 'string' ? co.expr.trim() : '';
+        if (!expr) continue;
+        curves.push({
+          id: typeof co.id === 'string' ? co.id : undefined,
+          label: typeof co.label === 'string' && co.label.trim() ? co.label.trim() : undefined,
+          expr,
+          color: typeof co.color === 'string' ? co.color : undefined,
+          dashed: Boolean(co.dashed),
+        });
+      }
+    }
+    if (curves.length === 0) return null;
+
+    let marker: PlotWidgetSpec['marker'];
+    if (obj.marker && typeof obj.marker === 'object') {
+      const mo = obj.marker as Record<string, unknown>;
+      if (typeof mo.xExpr === 'string' && mo.xExpr.trim() && typeof mo.yExpr === 'string' && mo.yExpr.trim()) {
+        marker = {
+          xExpr: mo.xExpr.trim(),
+          yExpr: mo.yExpr.trim(),
+          label: typeof mo.label === 'string' ? mo.label.trim() : undefined,
+          color: typeof mo.color === 'string' ? mo.color : undefined,
+        };
+      }
+    }
+
+    return {
+      kind: 'plot',
+      xLabel: typeof obj.xLabel === 'string' ? obj.xLabel.trim() : undefined,
+      yLabel: typeof obj.yLabel === 'string' ? obj.yLabel.trim() : undefined,
+      xRange: [xMin, xMax],
+      yRange,
+      params,
+      curves,
+      marker,
+      caption,
+    } satisfies PlotWidgetSpec;
+  }
+
+  if (kind === 'table') {
+    const rawRows = Array.isArray(obj.rows) ? obj.rows : [];
+    const rows: Array<Record<string, string | number | boolean>> = [];
+    for (const r of rawRows) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+      const rowOut: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(r as Record<string, unknown>)) {
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          rowOut[k] = v;
+        } else if (v !== null && v !== undefined) {
+          rowOut[k] = String(v);
+        }
+      }
+      rows.push(rowOut);
+    }
+
+    const columns: TableColumnSpec[] = [];
+    if (Array.isArray(obj.columns)) {
+      for (const col of obj.columns) {
+        if (!col || typeof col !== 'object') continue;
+        const co = col as Record<string, unknown>;
+        const key = typeof co.key === 'string' ? co.key.trim() : '';
+        if (!key) continue;
+        columns.push({
+          key,
+          label: typeof co.label === 'string' && co.label.trim() ? co.label.trim() : key,
+          align: co.align === 'center' || co.align === 'right' ? co.align : 'left',
+          numeric: typeof co.numeric === 'boolean' ? co.numeric : undefined,
+        });
+      }
+    } else if (rows.length > 0) {
+      for (const key of Object.keys(rows[0])) {
+        columns.push({ key, label: key, align: 'left' });
+      }
+    }
+    if (columns.length === 0) return null;
+
+    const defaultSortKey =
+      typeof obj.defaultSortKey === 'string' && columns.some((c) => c.key === obj.defaultSortKey)
+        ? obj.defaultSortKey
+        : undefined;
+
+    return {
+      kind: 'table',
+      columns,
+      rows,
+      searchable: obj.searchable !== false,
+      defaultSortKey,
+      defaultSortDir: obj.defaultSortDir === 'desc' ? 'desc' : 'asc',
+      caption,
+    } satisfies TableWidgetSpec;
+  }
+
+  // kind === 'stepper'
+  const steps: StepperStageSpec[] = [];
+  if (Array.isArray(obj.steps)) {
+    for (const s of obj.steps) {
+      if (!s || typeof s !== 'object') continue;
+      const so = s as Record<string, unknown>;
+      const title = typeof so.title === 'string' ? so.title.trim() : '';
+      const body = typeof so.body === 'string' ? so.body.trim() : '';
+      if (!title && !body) continue;
+      const highlights: Array<{ key: string; value: string }> = [];
+      if (Array.isArray(so.highlights)) {
+        for (const h of so.highlights) {
+          if (!h || typeof h !== 'object') continue;
+          const ho = h as Record<string, unknown>;
+          if (typeof ho.key === 'string' && ho.value !== undefined) {
+            highlights.push({ key: ho.key, value: String(ho.value) });
+          }
+        }
+      }
+      steps.push({
+        label: typeof so.label === 'string' && so.label.trim() ? so.label.trim() : undefined,
+        title: title || `Step ${steps.length + 1}`,
+        body,
+        formula: typeof so.formula === 'string' && so.formula.trim() ? so.formula.trim() : undefined,
+        highlights: highlights.length > 0 ? highlights : undefined,
+      });
+    }
+  }
+  if (steps.length === 0) return null;
+
+  return {
+    kind: 'stepper',
+    steps,
+    caption,
+  } satisfies StepperWidgetSpec;
 }

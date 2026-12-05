@@ -19,6 +19,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
     "dev": "tsx watch src/cli.ts",
-    "test": "node --test --import tsx src/image-resolver.test.ts"
+    "test": "node --test --import tsx src/image-resolver.test.ts src/security.test.ts"
   }
 }

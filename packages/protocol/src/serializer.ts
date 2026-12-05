@@ -115,6 +115,25 @@ export function serializeBoardCompact(state: BoardState, detailedIds?: Set<strin
           `${tag} step ${el.id} "${el.indexLabel}" "${truncate(el.title, 60)}" "${truncate(el.body, detailed ? 320 : 80)}" ${pos} #${el.color}`
         );
         break;
+      case 'widget': {
+        let stateInfo = '';
+        if (el.widgetKind === 'plot' && el.spec.kind === 'plot') {
+          const paramPairs = Object.entries(el.state.params ?? {})
+            .map(([k, v]) => `${k}=${v}`)
+            .join(',');
+          stateInfo = `curves=${el.spec.curves.length}${paramPairs ? ` params={${paramPairs}}` : ''}`;
+        } else if (el.widgetKind === 'table' && el.spec.kind === 'table') {
+          stateInfo = `rows=${el.spec.rows.length}${el.state.sortKey ? ` sort=${el.state.sortKey}:${el.state.sortDir ?? 'asc'}` : ''}${
+            el.state.filterQuery ? ` filter="${truncate(el.state.filterQuery, 24)}"` : ''
+          }`;
+        } else if (el.widgetKind === 'stepper' && el.spec.kind === 'stepper') {
+          stateInfo = `step=${(el.state.stepIndex ?? 0) + 1}/${el.spec.steps.length}`;
+        }
+        lines.push(
+          `${tag} widget ${el.id} ${el.widgetKind} "${truncate(el.title, 60)}" ${pos} ${stateInfo} #${el.color}`
+        );
+        break;
+      }
     }
   }
 

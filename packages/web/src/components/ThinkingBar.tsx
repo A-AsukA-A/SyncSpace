@@ -36,12 +36,12 @@ const EFFORT_META: Record<
   medium: {
     label: '均衡',
     short: '均衡',
-    desc: '速度与排版深度兼顾（推荐）',
+    desc: '速度与深度兼顾（推荐）',
   },
   high: {
     label: '深度',
     short: '深度',
-    desc: '全面架构拆解 + 详细说明区',
+    desc: '更深入的分析与展开',
   },
   xhigh: {
     label: '极深',
@@ -105,6 +105,7 @@ export const ThinkingBar: React.FC<ThinkingBarProps> = ({
     aiPhase === 'thinking' ||
     aiPhase === 'drawing' ||
     aiPhase === 'replanning' ||
+    aiPhase === 'reviewing' ||
     aiPhase === 'archiving';
 
   const effort: ModelEffort = config.effort ?? 'medium';

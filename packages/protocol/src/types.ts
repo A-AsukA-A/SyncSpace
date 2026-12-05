@@ -52,7 +52,8 @@ export type ElementType =
   | 'raster'
   | 'formula'
   | 'svg'
-  | 'step';
+  | 'step'
+  | 'widget';
 
 export interface TextElement extends BaseElement {
   type: 'text';
@@ -72,7 +73,7 @@ export interface CardElement extends BaseElement {
 export interface FrameElement extends BaseElement {
   type: 'frame';
   title: string;
-  kind: 'doc' | 'stage' | 'group';
+  kind: 'doc' | 'stage' | 'group' | 'reply';
   markdown?: string;
 }
 
@@ -214,6 +215,91 @@ export interface StepElement extends BaseElement {
   body: string;
 }
 
+export type WidgetKind = 'plot' | 'table' | 'stepper';
+
+export interface WidgetParamSpec {
+  name: string;
+  label?: string;
+  min: number;
+  max: number;
+  step?: number;
+  defaultValue: number;
+}
+
+export interface PlotCurveSpec {
+  id?: string;
+  label?: string;
+  expr: string;
+  color?: string;
+  dashed?: boolean;
+}
+
+export interface PlotWidgetSpec {
+  kind: 'plot';
+  xLabel?: string;
+  yLabel?: string;
+  xRange: [number, number];
+  yRange?: [number, number];
+  params: WidgetParamSpec[];
+  curves: PlotCurveSpec[];
+  marker?: {
+    xExpr: string;
+    yExpr: string;
+    label?: string;
+    color?: string;
+  };
+  caption?: string;
+}
+
+export interface TableColumnSpec {
+  key: string;
+  label: string;
+  align?: 'left' | 'center' | 'right';
+  numeric?: boolean;
+}
+
+export interface TableWidgetSpec {
+  kind: 'table';
+  columns: TableColumnSpec[];
+  rows: Array<Record<string, string | number | boolean>>;
+  searchable?: boolean;
+  defaultSortKey?: string;
+  defaultSortDir?: 'asc' | 'desc';
+  caption?: string;
+}
+
+export interface StepperStageSpec {
+  label?: string;
+  title: string;
+  body: string;
+  formula?: string;
+  highlights?: Array<{ key: string; value: string }>;
+}
+
+export interface StepperWidgetSpec {
+  kind: 'stepper';
+  steps: StepperStageSpec[];
+  caption?: string;
+}
+
+export type WidgetSpec = PlotWidgetSpec | TableWidgetSpec | StepperWidgetSpec;
+
+export interface WidgetInteractiveState {
+  params?: Record<string, number>;
+  sortKey?: string;
+  sortDir?: 'asc' | 'desc';
+  filterQuery?: string;
+  stepIndex?: number;
+}
+
+export interface WidgetElement extends BaseElement {
+  type: 'widget';
+  title: string;
+  widgetKind: WidgetKind;
+  spec: WidgetSpec;
+  state: WidgetInteractiveState;
+}
+
 export type BoardElement =
   | TextElement
   | CardElement
@@ -227,7 +313,8 @@ export type BoardElement =
   | RasterLayerElement
   | FormulaElement
   | SvgElement
-  | StepElement;
+  | StepElement
+  | WidgetElement;
 
 export interface EphemeralPointer {
   id: string;
@@ -283,6 +370,19 @@ export interface BoardSummary {
   updatedAt: number;
 }
 
+export interface SyncSpaceProjectFile {
+  format: 'syncspace-board';
+  schemaVersion: 1;
+  exportedAt: number;
+  board: {
+    title: string;
+    stageRect: Rect;
+    elements: Record<string, BoardElement>;
+    order: string[];
+  };
+  history?: HistoryCard[];
+}
+
 // ---------- SyncDSL Operations ----------
 
 export type BoardOp =
@@ -317,6 +417,18 @@ export type BoardOp =
       color?: string;
     }
   | {
+      op: 'widget';
+      id: string;
+      widgetKind: WidgetKind;
+      title: string;
+      spec: WidgetSpec;
+      state?: WidgetInteractiveState;
+      pos: PositionSpec;
+      w?: number;
+      h?: number;
+      color?: string;
+    }
+  | {
       op: 'step';
       id: string;
       indexLabel: string;
@@ -342,7 +454,7 @@ export type BoardOp =
       pos: PositionSpec;
       w?: number;
       h?: number;
-      kind?: 'doc' | 'stage' | 'group';
+      kind?: 'doc' | 'stage' | 'group' | 'reply';
       color?: string;
     }
   | {
@@ -531,6 +643,7 @@ export type AIStatusPhase =
   | 'thinking'
   | 'drawing'
   | 'replanning'
+  | 'reviewing'
   | 'archiving'
   | 'error';
 
@@ -552,6 +665,11 @@ export interface TokenTelemetry {
   sessionTotalOps: number;
   provider: string;
   model: string;
+  lastSelfCheckRan?: boolean;
+  lastSelfCheckDurationMs?: number;
+  lastSelfCheckInputTokens?: number;
+  lastSelfCheckOutputTokens?: number;
+  lastSelfCheckOpsCount?: number;
 }
 
 export type ModelEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
@@ -595,6 +713,7 @@ export interface ProviderConfig {
   apiKey?: string;
   baseUrl?: string;
   webSearch?: boolean;
+  visualSelfCheck?: boolean;
   autoRespond: boolean;
   debounceMs: number;
 }
@@ -674,6 +793,9 @@ export type WsClientMessage =
   | { type: 'history_pull'; cardId: string; offsetX?: number; offsetY?: number }
   | { type: 'board_switch'; boardId: string }
   | { type: 'board_create'; title: string }
+  | { type: 'board_rename'; boardId: string; title: string }
+  | { type: 'board_delete'; boardId: string }
+  | { type: 'board_import'; project: SyncSpaceProjectFile }
   | { type: 'roi_response'; requestId: string; dataUrl: string }
   | { type: 'retry_image'; id: string }
   | { type: 'tidy_layout' };

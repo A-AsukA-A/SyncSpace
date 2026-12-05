@@ -20,8 +20,12 @@ import type {
   Rect,
   StepElement,
   SvgElement,
+  SyncSpaceProjectFile,
   TextElement,
   UserActionEvent,
+  WidgetElement,
+  WidgetInteractiveState,
+  WidgetSpec,
 } from '@syncspace/protocol';
 import { getElementBounds, rectsIntersect } from './perception.js';
 import type { BoardStore } from './storage.js';
@@ -83,6 +87,29 @@ function estimateFormulaHeight(tex: string, caption?: string): number {
   return snap8(Math.min(340, h));
 }
 
+function estimateReplyHeight(markdown: string, w: number, hasTitle: boolean): number {
+  const contentW = Math.max(240, w - 56);
+  const lines = markdown.replace(/\n$/, '').split('\n');
+  let bodyPx = 0;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      bodyPx += 10;
+    } else if (/^#{1,3}\s/.test(trimmed)) {
+      const headingText = trimmed.replace(/^#{1,3}\s+/, '');
+      const wrapped = Math.max(1, Math.ceil(estimateDisplayPx(headingText, 17) / contentW));
+      bodyPx += wrapped * 28 + 8;
+    } else if (/^```/.test(trimmed)) {
+      bodyPx += 14;
+    } else {
+      const wrapped = Math.max(1, Math.ceil(estimateDisplayPx(trimmed, 15) / contentW));
+      bodyPx += wrapped * 24 + 4;
+    }
+  }
+  const chromePx = hasTitle ? 72 : 44;
+  return Math.min(640, Math.max(96, ceil8(bodyPx + chromePx)));
+}
+
 const GRID_UNIT = 8;
 
 function snap8(v: number): number {
@@ -91,6 +118,36 @@ function snap8(v: number): number {
 
 function ceil8(v: number): number {
   return Math.ceil(v / GRID_UNIT) * GRID_UNIT;
+}
+
+function createDefaultWidgetState(
+  spec: WidgetSpec,
+  existingState?: WidgetInteractiveState
+): WidgetInteractiveState {
+  if (spec.kind === 'plot') {
+    const params: Record<string, number> = {};
+    for (const p of spec.params) {
+      const override = existingState?.params?.[p.name];
+      const val =
+        typeof override === 'number' && Number.isFinite(override)
+          ? Math.min(p.max, Math.max(p.min, override))
+          : p.defaultValue;
+      params[p.name] = val;
+    }
+    return { params };
+  }
+  if (spec.kind === 'table') {
+    return {
+      sortKey: existingState?.sortKey ?? spec.defaultSortKey,
+      sortDir: existingState?.sortDir ?? spec.defaultSortDir ?? 'asc',
+      filterQuery: existingState?.filterQuery ?? '',
+    };
+  }
+  const maxStep = Math.max(0, spec.steps.length - 1);
+  const rawStep = typeof existingState?.stepIndex === 'number' ? Math.round(existingState.stepIndex) : 0;
+  return {
+    stepIndex: Math.max(0, Math.min(maxStep, rawStep)),
+  };
 }
 
 function floor8(v: number): number {
@@ -148,6 +205,100 @@ export class BoardEngine {
       await store.saveBoardState(engine.state);
     }
     return engine;
+  }
+
+  static async importFromProject(
+    store: BoardStore,
+    project: SyncSpaceProjectFile,
+    boardId?: string
+  ): Promise<BoardEngine> {
+    await store.ensureInit();
+    const id = boardId || `b_${crypto.randomBytes(3).toString('hex')}`;
+    const cleanTitle = (project.board?.title || '导入的看板').trim().slice(0, 80) || '导入的看板';
+    const rawStage = project.board?.stageRect;
+    const stageRect: Rect =
+      rawStage &&
+      Number.isFinite(rawStage.x) &&
+      Number.isFinite(rawStage.y) &&
+      Number.isFinite(rawStage.w) &&
+      Number.isFinite(rawStage.h)
+        ? { x: rawStage.x, y: rawStage.y, w: Math.max(320, rawStage.w), h: Math.max(240, rawStage.h) }
+        : { x: 0, y: 0, w: 1440, h: 900 };
+
+    const elements: Record<string, BoardElement> = {};
+    const rawElements = project.board?.elements ?? {};
+    for (const [key, candidate] of Object.entries(rawElements)) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const el = deepClone(candidate) as BoardElement;
+      if (typeof el.id !== 'string' || !el.id || typeof el.type !== 'string') continue;
+
+      if (el.type === 'image') {
+        if (typeof el.dataUrl === 'string' && el.dataUrl.startsWith('data:')) {
+          const blobHash = await store.putDataUrlBlob(id, el.dataUrl);
+          el.blobHash = blobHash;
+          el.loadStatus = 'ready';
+          delete el.dataUrl;
+        } else if (el.blobHash) {
+          const existingBlob = await store.getBlobPath(id, el.blobHash);
+          if (!existingBlob) {
+            delete el.blobHash;
+            if (!el.sourceUrl) {
+              el.loadStatus = 'error';
+              el.loadError = '导入文件中缺少图片数据';
+            }
+          }
+        }
+      }
+
+      elements[el.id || key] = el;
+    }
+
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const itemId of project.board?.order ?? []) {
+      if (typeof itemId === 'string' && elements[itemId] && !seen.has(itemId)) {
+        seen.add(itemId);
+        order.push(itemId);
+      }
+    }
+    for (const key of Object.keys(elements)) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        order.push(key);
+      }
+    }
+
+    const now = Date.now();
+    const state: BoardState = {
+      id,
+      title: cleanTitle,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      stageRect,
+      elements,
+      order,
+      pointers: [],
+      locks: {},
+      lastBatchIds: [],
+    };
+    await store.saveBoardState(state);
+
+    if (Array.isArray(project.history)) {
+      const oldestFirst = [...project.history].reverse();
+      for (const item of oldestFirst) {
+        if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !Array.isArray(item.elements)) {
+          continue;
+        }
+        const card: HistoryCard = {
+          ...deepClone(item),
+          boardId: id,
+        };
+        await store.appendHistoryCard(id, card);
+      }
+    }
+
+    return BoardEngine.loadOrCreate(store, id, cleanTitle);
   }
 
   getLockedIdsBy(author: Author): string[] {
@@ -443,7 +594,7 @@ export class BoardEngine {
             e.type !== 'connector' &&
             e.type !== 'annotation' &&
             e.type !== 'path' &&
-            !(e.type === 'frame' && e.kind !== 'doc')
+            !(e.type === 'frame' && e.kind !== 'doc' && e.kind !== 'reply')
         )
         .map((e) => ({
           rect: getElementBounds(e, this.state),
@@ -661,7 +812,7 @@ export class BoardEngine {
           e.type !== 'raster' &&
           e.type !== 'connector' &&
           e.type !== 'annotation' &&
-          !(e.type === 'frame' && e.kind !== 'doc')
+          !(e.type === 'frame' && e.kind !== 'doc' && e.kind !== 'reply')
       )
       .map((e) => getElementBounds(e, this.state));
 
@@ -888,6 +1039,51 @@ export class BoardEngine {
           break;
         }
 
+        case 'widget': {
+          const existing = this.state.elements[op.id];
+          const isNew = !existing;
+          const defaultW = op.widgetKind === 'table' ? 560 : 520;
+          const defaultH =
+            op.widgetKind === 'plot' ? 384 : op.widgetKind === 'table' ? 340 : 312;
+          const w = snap8(Math.max(280, op.w ?? (existing?.w || defaultW)));
+          const h = snap8(Math.max(200, op.h ?? (existing?.h || defaultH)));
+          const p = this.resolvePosition(op.pos, w, h, {
+            avoidCollision: author === 'ai' && isNew,
+            ignoreId: op.id,
+          });
+          const existingState = existing?.type === 'widget' ? existing.state : undefined;
+          const el: WidgetElement = {
+            id: op.id,
+            type: 'widget',
+            title: op.title,
+            widgetKind: op.widgetKind,
+            spec: deepClone(op.spec),
+            state: createDefaultWidgetState(op.spec, op.state ?? existingState),
+            x: p.x,
+            y: p.y,
+            w,
+            h,
+            z: 13,
+            color: op.color ?? 'blue',
+            opacity: 1,
+            parentFrameId: p.parentFrameId,
+            author,
+            batchId,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          };
+          this.putElement(el);
+          result.createdIds.push(el.id);
+          result.cursorTarget = {
+            x: el.x + el.w / 2,
+            y: el.y + 24,
+            label: op.title,
+            accent: el.color,
+          };
+          result.applied.push(op);
+          break;
+        }
+
         case 'card': {
           const isNew = !this.state.elements[op.id];
           const w = op.w ?? 296;
@@ -931,14 +1127,96 @@ export class BoardEngine {
           break;
         }
 
+        case 'widget': {
+          const existing = this.state.elements[op.id];
+          const isNew = !existing;
+          const defaultW = op.widgetKind === 'table' ? 560 : 520;
+          const defaultH =
+            op.widgetKind === 'plot' ? 384 : op.widgetKind === 'table' ? 340 : 312;
+          const w = snap8(Math.max(280, op.w ?? (existing?.w || defaultW)));
+          const h = snap8(Math.max(200, op.h ?? (existing?.h || defaultH)));
+          const p = this.resolvePosition(op.pos, w, h, {
+            avoidCollision: author === 'ai' && isNew,
+            ignoreId: op.id,
+          });
+          const existingState = existing?.type === 'widget' ? existing.state : undefined;
+          const el: WidgetElement = {
+            id: op.id,
+            type: 'widget',
+            title: op.title,
+            widgetKind: op.widgetKind,
+            spec: deepClone(op.spec),
+            state: createDefaultWidgetState(op.spec, op.state ?? existingState),
+            x: p.x,
+            y: p.y,
+            w,
+            h,
+            z: 13,
+            color: op.color ?? 'blue',
+            opacity: 1,
+            parentFrameId: p.parentFrameId,
+            author,
+            batchId,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          };
+          this.putElement(el);
+          result.createdIds.push(el.id);
+          result.cursorTarget = {
+            x: el.x + el.w / 2,
+            y: el.y + 24,
+            label: op.title,
+            accent: el.color,
+          };
+          result.applied.push(op);
+          break;
+        }
+
         case 'frame': {
           const isNew = !this.state.elements[op.id];
-          const w = op.w ?? (op.kind === 'doc' ? 480 : 520);
-          const h = op.h ?? (op.kind === 'doc' ? 680 : 320);
-          const p = this.resolvePosition(op.pos, w, h, {
-            avoidCollision: author === 'ai' && isNew && op.kind === 'doc',
+          const kind = op.kind ?? 'group';
+          const isDoc = kind === 'doc';
+          const isReply = kind === 'reply';
+          const w = op.w ?? (isReply ? 720 : isDoc ? 480 : 520);
+          const h = op.h ?? (isReply ? 160 : isDoc ? 680 : 320);
+
+          let effectivePos = op.pos;
+          if (isReply && isNew && op.pos.kind === 'auto') {
+            const obstacles = Object.values(this.state.elements)
+              .filter(
+                (e) =>
+                  e.id !== op.id &&
+                  e.type !== 'raster' &&
+                  e.type !== 'connector' &&
+                  e.type !== 'annotation' &&
+                  e.type !== 'path' &&
+                  !(e.type === 'frame' && e.kind !== 'doc' && e.kind !== 'reply')
+              )
+              .map((e) => getElementBounds(e, this.state));
+
+            let replyX = snap8((this.state.stageRect.w - w) / 2);
+            for (let i = this.state.order.length - 1; i >= 0; i--) {
+              const prev = this.state.elements[this.state.order[i]];
+              if (prev?.type === 'frame' && prev.kind === 'reply') {
+                replyX = snap8(prev.x);
+                break;
+              }
+            }
+
+            effectivePos =
+              obstacles.length === 0
+                ? { kind: 'abs', x: replyX, y: 56 }
+                : {
+                    kind: 'abs',
+                    x: replyX,
+                    y: ceil8(Math.max(...obstacles.map((r) => r.y + r.h)) + 24),
+                  };
+          }
+
+          const p = this.resolvePosition(effectivePos, w, h, {
+            avoidCollision: author === 'ai' && isNew && (isDoc || isReply),
             ignoreId: op.id,
-            preferRightGutter: op.kind === 'doc',
+            preferRightGutter: isDoc,
             margin: 24,
           });
           const existing = this.state.elements[op.id];
@@ -946,13 +1224,13 @@ export class BoardEngine {
             id: op.id,
             type: 'frame',
             title: op.title,
-            kind: op.kind ?? 'group',
+            kind,
             markdown: existing?.type === 'frame' ? existing.markdown : '',
             x: p.x,
             y: p.y,
             w,
             h,
-            z: op.kind === 'doc' ? 16 : 2,
+            z: isDoc || isReply ? 16 : 2,
             color: op.color ?? 'slate',
             opacity: 1,
             author,
@@ -965,7 +1243,7 @@ export class BoardEngine {
           result.cursorTarget = {
             x: el.x + el.w / 2,
             y: el.y + 28,
-            label: op.kind === 'doc' ? '展开文档' : op.title,
+            label: isReply ? '回复中' : isDoc ? '展开文档' : op.title,
             accent: el.color,
           };
           result.applied.push(op);
@@ -1003,13 +1281,18 @@ export class BoardEngine {
             this.putElement(frame);
             result.createdIds.push(frame.id);
           }
-          frame.kind = 'doc';
+          if (frame.kind !== 'reply') {
+            frame.kind = 'doc';
+          }
           frame.markdown = op.append ? `${frame.markdown ?? ''}${op.markdown}` : op.markdown;
+          if (frame.kind === 'reply') {
+            frame.h = estimateReplyHeight(frame.markdown, frame.w, Boolean(frame.title?.trim()));
+          }
           frame.updatedAt = now;
           result.cursorTarget = {
             x: frame.x + frame.w - 36,
             y: frame.y + Math.min(frame.h - 24, 64 + (frame.markdown.split('\n').length * 18)),
-            label: '流式整理中',
+            label: frame.kind === 'reply' ? '回复中' : '流式整理中',
             accent: frame.color,
           };
           result.applied.push(op);
@@ -1867,7 +2150,7 @@ export class BoardEngine {
           el.type === 'connector' ||
           el.type === 'annotation' ||
           el.type === 'raster' ||
-          (el.type === 'frame' && el.kind === 'doc')
+          (el.type === 'frame' && (el.kind === 'doc' || el.kind === 'reply'))
         ) {
           return false;
         }
@@ -1912,7 +2195,7 @@ export class BoardEngine {
           e.type !== 'raster' &&
           e.type !== 'annotation' &&
           e.type !== 'path' &&
-          !(e.type === 'frame' && e.kind !== 'doc')
+          !(e.type === 'frame' && e.kind !== 'doc' && e.kind !== 'reply')
       )
       .map((e) => getElementBounds(e, this.state));
 
@@ -1940,6 +2223,7 @@ export class BoardEngine {
       case 'formula':
       case 'svg':
       case 'step':
+      case 'widget':
       case 'card':
       case 'frame':
       case 'box':
@@ -1973,6 +2257,23 @@ export class BoardEngine {
       return { x: layer.x + op.x, y: layer.y + op.y };
     }
     return null;
+  }
+
+  setTitle(title: string): boolean {
+    const clean = title.trim().slice(0, 80);
+    if (!clean || this.state.title === clean) return false;
+    this.state.title = clean;
+    this.state.updatedAt = Date.now();
+    this.state.version += 1;
+    this.schedulePersist();
+    return true;
+  }
+
+  cancelPendingPersist(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = undefined;
+    }
   }
 
   private schedulePersist(): void {

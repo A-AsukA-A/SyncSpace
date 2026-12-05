@@ -16,6 +16,6 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test --import tsx src/agy-adapter.test.ts"
+    "test": "node --test --import tsx src/agy-adapter.test.ts src/visual-self-check.test.ts"
   }
 }

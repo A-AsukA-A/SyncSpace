@@ -496,6 +496,47 @@ body,
   color: #45474d;
 }
 
+.con-board-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+}
+
+.con-board-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding-right: 4px;
+  transition: opacity 140ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .con-board-row-actions {
+    opacity: 0.38;
+  }
+  .con-board-row:hover .con-board-row-actions,
+  .con-board-row:focus-within .con-board-row-actions {
+    opacity: 1;
+  }
+}
+
+.con-board-action-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  color: #717580;
+}
+
+@media (hover: hover) {
+  .con-board-action-btn[data-danger="true"]:hover:not(:disabled) {
+    color: #d93025;
+    background: rgba(217, 48, 37, 0.08);
+  }
+}
+
 /* Native macOS Pill Switch */
 .con-switch {
   position: relative;

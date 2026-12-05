@@ -35,11 +35,11 @@ export function normalizeEffort(effort?: ModelEffort): ModelEffort {
 }
 
 const EFFORT_LABELS: Record<ModelEffort, string> = {
-  off: '极速（关闭思考，最少原语直出）',
-  low: '轻量（快速响应，精简改图）',
-  medium: '均衡（结构清晰，按需展开）',
-  high: '深度（全面推演 + 详细解释区 + 里程碑）',
-  xhigh: '极深（极限推理 + 多维架构 + 详细解释区）',
+  off: '极速（最少思考，直接简洁输出）',
+  low: '轻量（快速响应，精简输出）',
+  medium: '均衡（按内容选择纯文本或图示）',
+  high: '深度（深入推演，按需展开）',
+  xhigh: '极深（极限推理，全面展开）',
 };
 
 /**
@@ -58,7 +58,7 @@ export function formatHostDirective(params: {
   lines.push(`[SyncSpace 实时协同] [强度: ${EFFORT_LABELS[effort]}]`);
 
   if (params.midFlightInjection) {
-    lines.push(`中途新想法（请保留现有画板，只做局部顺势扩展）：${params.midFlightInjection}`);
+    lines.push(`中途新想法（请保留现有内容，顺势衔接）：${params.midFlightInjection}`);
   } else if (params.userText) {
     lines.push(`需求：${params.userText}`);
   } else if (params.recentActions.length > 0) {
@@ -71,10 +71,8 @@ export function formatHostDirective(params: {
   lines.push('');
   lines.push(
     effort === 'off' || effort === 'low'
-      ? '请直接调用 `board_ops` 用 2–6 条极简 SyncDSL 增量更新画板（不要在聊天框长篇文字回复，最多回一句简短确认）。'
-      : effort === 'high'
-      ? '请直接调用 `board_ops` 在画板上深度拆解（矢量结构图 + 必要时右侧 `frame ... kind=doc` 详细解释区 + `snap` 里程碑；不要在聊天框刷长文，最多回一句简短确认）。'
-      : '请直接调用 `board_ops` 用紧凑 SyncDSL 增量更新画板（长解释放右侧 `frame ... kind=doc`，不要在聊天框刷长文，最多回一句简短确认）。'
+      ? '请调用 `board_ops`：若无需画图，直接用 `reply r1 <<< ... >>>` 自然文本回复；若适合图示，再用 2–6 条极简 SyncDSL 增量更新画板（聊天框最多回一句简短确认）。'
+      : '请调用 `board_ops` 按内容自然回应：日常问答、建议、写作、代码或纯文本交流请直接用 `reply r1 <<< ... >>>` 回复，不要强行套模板画图；仅在结构图、矢量图或对比排版确实更清晰时再绘制（聊天框最多回一句简短确认）。'
   );
   return lines.join('\n');
 }
@@ -453,9 +451,14 @@ function clipTitle(text: string, maxLen: number): string {
  */
 export class DemoBreathAdapter implements StreamingModelAdapter {
   readonly providerName = 'demo';
-  readonly modelName = 'con-breath-demo';
+  readonly modelName = 'syncspace-demo';
 
   async *stream(req: ModelStreamRequest): AsyncGenerator<StreamChunk> {
+    if (req.userPrompt.includes('=== VISUAL SELF-CHECK ===')) {
+      yield { text: 'OK\n', inputTokens: 60, outputTokens: 2 };
+      return;
+    }
+
     demoTurnSeq += 1;
     const p = req.userPrompt;
     const hasMidFlight = p.includes('MID-FLIGHT USER INJECTION');
@@ -515,8 +518,33 @@ export class DemoBreathAdapter implements StreamingModelAdapter {
     } else if (isEmpty) {
       const topic = clipTitle((userText || '梯度下降与学习率：像老师一样板书讲解').replace(/"/g, "'"), 32);
       const isArchitectureTopic = /架构|缓存|高并发|微服务|网关|拓扑|系统/.test(userText);
+      const isVisualTopic =
+        !userText ||
+        /梯度|学习率|公式|推导|画图|图示|曲线|attention|transformer|原理|对比|流程|演示|板书|diagram|chart|graph/i.test(
+          userText
+        );
 
-      if (isConcise) {
+      if (!isArchitectureTopic && !isVisualTopic) {
+        const cleanQuery = (userText || '').replace(/"/g, "'");
+        lines = isConcise
+          ? [
+              `reply r_${idSuffix} <<<`,
+              `收到：「${cleanQuery}」。当前为离线演示模式，已切换为直接文字回复（不强行画图）。`,
+              ``,
+              `配置真实模型或连接本地 Antigravity 引擎后，即可直接获得完整对话回答。`,
+              `>>>`,
+            ]
+          : [
+              `reply r_${idSuffix} <<<`,
+              `关于 **「${cleanQuery}」**，这类问题无需强行画图或套用固定四象限/三步卡片，直接用清晰文字回应会更自然：`,
+              ``,
+              `- **直接回答**：在 SyncSpace 中既支持随时绘制架构图与数学图示，也支持像普通对话一样直接输出 Markdown、列表、代码块或公式。`,
+              `- **自由切换**：如果你希望我把某段思路画成流程图或对比图，随时直接告诉我「画张图」即可。`,
+              ``,
+              `> 当前运行在离线演示模式（\`syncspace-demo\`），连接本地 Antigravity 或配置 API Key 后可获得实时模型回复。`,
+              `>>>`,
+            ];
+      } else if (isConcise) {
         lines = isArchitectureTopic
           ? [
               `t title_${idSuffix} "${topic}" @64,48 #ink sz=l v=plain`,

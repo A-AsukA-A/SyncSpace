@@ -197,4 +197,37 @@ export class BoardStore {
 
     return summaries.sort((a, b) => b.updatedAt - a.updatedAt);
   }
+
+  /**
+   * Renames an existing board by updating both state.json and manifest.json.
+   */
+  async renameBoard(boardId: string, title: string): Promise<boolean> {
+    const cleanTitle = title.trim().slice(0, 80);
+    if (!cleanTitle) return false;
+    const state = await this.loadBoardState(boardId);
+    if (!state) return false;
+    state.title = cleanTitle;
+    state.updatedAt = Date.now();
+    await this.saveBoardState(state);
+    return true;
+  }
+
+  /**
+   * Deletes an existing board directory from disk.
+   */
+  async deleteBoard(boardId: string): Promise<boolean> {
+    const dir = this.boardDir(boardId);
+    const resolvedDir = path.resolve(dir);
+    const resolvedRoot = path.resolve(this.boardsDir);
+    if (!resolvedDir.startsWith(resolvedRoot + path.sep)) {
+      return false;
+    }
+    try {
+      await fs.access(dir);
+    } catch {
+      return false;
+    }
+    await fs.rm(dir, { recursive: true, force: true });
+    return true;
+  }
 }

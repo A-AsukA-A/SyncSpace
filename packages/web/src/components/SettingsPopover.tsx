@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Cpu, Download, Plug, X } from 'lucide-react';
-import type { HostConnectionStatus, ModelEffort, ProviderConfig } from '@syncspace/protocol';
+import type { HostConnectionStatus, ModelEffort, ProviderConfig, TokenTelemetry } from '@syncspace/protocol';
 import type { McpHostCapabilitiesState, SanitizedConfig } from '../hooks/useBoardSocket';
 
 interface PluginTargetStatus {
@@ -18,6 +18,7 @@ interface PluginStatusResponse {
 interface SettingsPopoverProps {
   open: boolean;
   config: SanitizedConfig;
+  telemetry?: TokenTelemetry;
   hostStatus: HostConnectionStatus;
   mcpCapabilities: McpHostCapabilitiesState;
   apiBase?: string;
@@ -53,7 +54,7 @@ const EXTERNAL_PRESETS: Record<
   },
   demo: {
     label: '离线演示',
-    models: ['con-breath-demo'],
+    models: ['syncspace-demo'],
     hint: '无需联网，本地直接体验画板交互。',
   },
 };
@@ -61,6 +62,7 @@ const EXTERNAL_PRESETS: Record<
 export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
   open,
   config,
+  telemetry,
   hostStatus,
   mcpCapabilities,
   apiBase = '',
@@ -77,6 +79,7 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
   const [baseUrl, setBaseUrl] = useState(config.baseUrl ?? '');
   const [autoRespond, setAutoRespond] = useState(config.autoRespond);
   const [webSearch, setWebSearch] = useState(config.webSearch ?? true);
+  const [visualSelfCheck, setVisualSelfCheck] = useState(config.visualSelfCheck ?? false);
   const [saving, setSaving] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pluginStatus, setPluginStatus] = useState<PluginStatusResponse | null>(null);
@@ -90,6 +93,7 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
     setBaseUrl(config.baseUrl ?? '');
     setAutoRespond(config.autoRespond);
     setWebSearch(config.webSearch ?? true);
+    setVisualSelfCheck(config.visualSelfCheck ?? false);
   }, [open, config]);
 
   useEffect(() => {
@@ -173,6 +177,7 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
         baseUrl: baseUrl.trim() || undefined,
         autoRespond,
         webSearch,
+        visualSelfCheck,
       });
       setApiKey('');
       onClose();
@@ -360,6 +365,100 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
                 </span>
               </span>
             </label>
+
+            {/* Visual Self-Check Switch */}
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '11px 14px',
+                borderRadius: 14,
+                background: '#F8F9FC',
+                border: '1px solid rgba(33, 34, 38, 0.06)',
+                fontSize: 12.5,
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ paddingRight: 10 }}>
+                <div style={{ fontWeight: 600, color: '#121317' }}>复杂排版后自动视觉自检</div>
+                <div style={{ fontSize: 11, color: '#717580', marginTop: 1 }}>
+                  回看截图识别裁切/重叠，每回合最多 1 轮局部微调
+                </div>
+              </div>
+              <span className="con-switch">
+                <input
+                  type="checkbox"
+                  checked={visualSelfCheck}
+                  onChange={(e) => {
+                    const nextVal = e.target.checked;
+                    setVisualSelfCheck(nextVal);
+                    void onSave({ visualSelfCheck: nextVal }, { silent: true });
+                  }}
+                />
+                <span className="con-switch-track">
+                  <span className="con-switch-thumb" />
+                </span>
+              </span>
+            </label>
+
+            {/* Telemetry Summary */}
+            {telemetry && (telemetry.sessionTotalTokens > 0 || telemetry.lastSelfCheckRan || visualSelfCheck) && (
+              <div
+                style={{
+                  padding: '10px 13px',
+                  borderRadius: 14,
+                  background: '#F8F9FC',
+                  border: '1px solid rgba(33, 34, 38, 0.06)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                  fontSize: 11.5,
+                  color: '#45474D',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 600, color: '#121317' }}>实时遥测</span>
+                  <span style={{ fontSize: 11, color: '#717580' }}>{telemetry.model}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span>本轮输出</span>
+                  <span>
+                    {telemetry.lastOutputTokens} tok · {telemetry.lastOpsCount} 原语 · 首字 {telemetry.lastTtftMs}ms
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span>会话累计</span>
+                  <span>
+                    {telemetry.sessionTotalTokens} tok · {telemetry.sessionTotalOps} 原语
+                  </span>
+                </div>
+                {(telemetry.lastSelfCheckRan || visualSelfCheck) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      paddingTop: 4,
+                      borderTop: '1px solid rgba(33, 34, 38, 0.05)',
+                      color: telemetry.lastSelfCheckRan ? '#1A5FD1' : '#717580',
+                    }}
+                  >
+                    <span>视觉自检</span>
+                    <span>
+                      {telemetry.lastSelfCheckRan
+                        ? `${telemetry.lastSelfCheckDurationMs ?? 0}ms · ${(telemetry.lastSelfCheckInputTokens ?? 0) + (telemetry.lastSelfCheckOutputTokens ?? 0)} tok · ${
+                            (telemetry.lastSelfCheckOpsCount ?? 0) > 0
+                              ? `微调 ${telemetry.lastSelfCheckOpsCount} 处`
+                              : '排版良好'
+                          }`
+                        : '待复杂图板触发'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Collapsible Custom External API / Offline Demo */}
             <details open={provider !== 'host'} style={{ fontSize: 12, color: '#45474D' }}>

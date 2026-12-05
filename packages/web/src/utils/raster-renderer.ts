@@ -361,9 +361,9 @@ export async function captureBoardRoi(state: BoardState, rect: Rect): Promise<st
       } catch {
         // skip
       }
-    } else if (el.type === 'box' || el.type === 'card' || el.type === 'frame' || el.type === 'step' || el.type === 'svg') {
+    } else if (el.type === 'box' || el.type === 'card' || el.type === 'frame' || el.type === 'step' || el.type === 'svg' || el.type === 'widget') {
       const c = resolveColor(el.color, 'slate');
-      ctx.fillStyle = el.type === 'box' && el.fillStyle === 'solid' ? c.hex : el.type === 'svg' ? '#FFFFFF' : c.softBg;
+      ctx.fillStyle = el.type === 'box' && el.fillStyle === 'solid' ? c.hex : el.type === 'svg' || el.type === 'widget' ? '#FFFFFF' : c.softBg;
       ctx.strokeStyle = c.border;
       ctx.lineWidth = 1;
       roundRect(ctx, el.x, el.y, el.w, el.h, 12);

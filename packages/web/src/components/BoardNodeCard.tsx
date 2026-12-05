@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Check, FileText, Lock, Maximize2, RotateCcw, Trash2 } from 'lucide-react';
-import { resolveColor, type BoardElement } from '@syncspace/protocol';
+import { resolveColor, type BoardElement, type WidgetInteractiveState } from '@syncspace/protocol';
 import { InlineRichText, MarkdownView } from '../utils/markdown';
 import { MathFormula } from '../utils/math-render';
 import { sanitizeSvgMarkup } from '../utils/svg-sanitize';
+import { WidgetRenderer } from './WidgetRenderer';
 
 interface BoardNodeCardProps {
   element: BoardElement;
@@ -25,6 +26,7 @@ interface BoardNodeCardProps {
   onRetryImage?: (id: string) => void;
   onInspectMedia?: (el: BoardElement) => void;
   onEditingChange?: (id: string, editing: boolean) => void;
+  onWidgetStateCommit?: (el: BoardElement, nextState: WidgetInteractiveState) => void;
 }
 
 const LockPill: React.FC<{ floating?: boolean }> = ({ floating }) => (
@@ -78,6 +80,7 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
   onRetryImage,
   onInspectMedia,
   onEditingChange,
+  onWidgetStateCommit,
 }) => {
   const [resizeDelta, setResizeDelta] = useState<{ dw: number; dh: number } | null>(null);
   const [editing, setEditing] = useState(false);
@@ -119,7 +122,8 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
   }, []);
 
   const docMarkdown = element.type === 'frame' ? element.markdown : undefined;
-  const isDocElement = element.type === 'frame' && element.kind === 'doc';
+  const isDocElement =
+    element.type === 'frame' && (element.kind === 'doc' || element.kind === 'reply');
   useEffect(() => {
     if (!isDocElement) return;
     const scroller = docScrollRef.current;
@@ -219,7 +223,7 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
         : element.type === 'frame'
         ? element.markdown ?? ''
         : '';
-    if (element.type === 'svg' || element.type === 'image') return;
+    if (element.type === 'svg' || element.type === 'image' || element.type === 'widget') return;
     setDraftText(initial);
     setEditing(true);
     onEditingChange?.(element.id, true);
@@ -242,6 +246,8 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
   const isDragging = Boolean(activeDragDelta);
 
   const isDocFrame = element.type === 'frame' && element.kind === 'doc';
+  const isReplyFrame = element.type === 'frame' && element.kind === 'reply';
+  const isMarkdownSheet = isDocFrame || isReplyFrame;
 
   const commonStyle: React.CSSProperties = {
     transform: `translate3d(${x}px, ${y}px, 0)`,
@@ -263,7 +269,7 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
       element.type === 'formula' ||
       element.type === 'step'
         ? 'auto'
-        : isDocFrame
+        : isMarkdownSheet
         ? resizeDelta
           ? h
           : 'auto'
@@ -274,10 +280,17 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
       element.type === 'ellipse' ||
       element.type === 'step'
         ? h
+        : isReplyFrame
+        ? 72
         : isDocFrame
         ? 160
         : undefined,
-    maxHeight: isDocFrame && !resizeDelta ? Math.max(240, h) : undefined,
+    maxHeight:
+      isMarkdownSheet && !resizeDelta
+        ? isReplyFrame
+          ? Math.max(h, 640)
+          : Math.max(240, h)
+        : undefined,
     zIndex: isDragging ? element.z + 25 : element.z,
     opacity: element.opacity,
     pointerEvents: interactive ? 'auto' : 'none',
@@ -671,6 +684,120 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
     );
   }
 
+  // ---------- 1D. Declarative Interactive Widget ----------
+  if (element.type === 'widget') {
+    const kindBadge =
+      element.widgetKind === 'plot'
+        ? '参数曲线'
+        : element.widgetKind === 'table'
+        ? '数据表'
+        : '步进推演';
+
+    return (
+      <div
+        className="board-node"
+        data-board-element-id={element.id}
+        data-dragging={isDragging ? 'true' : undefined}
+        data-locked={lockedByHuman ? 'human' : undefined}
+        data-selected={selected ? 'true' : undefined}
+        data-ai-fresh={freshAi ? 'true' : undefined}
+        onPointerDown={handleLeftPointerDown}
+        style={{
+          ...commonStyle,
+          borderRadius: 20,
+          background: '#FFFFFF',
+          border: '1px solid rgba(33, 34, 38, 0.08)',
+          boxShadow: isStreamingTarget ? '0 8px 28px rgba(50, 121, 249, 0.10)' : 'var(--shadow-card)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            height: 40,
+            padding: '0 14px',
+            background: '#F8F9FC',
+            borderBottom: '1px solid rgba(33, 34, 38, 0.055)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 999,
+                background: token.name === 'slate' || token.name === 'ink' ? '#3279F9' : token.hex,
+                flexShrink: 0,
+              }}
+            />
+            <span
+              style={{
+                fontSize: 13.5,
+                fontWeight: 600,
+                color: '#242933',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <InlineRichText text={element.title} />
+            </span>
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 600,
+                color: '#1A5FD1',
+                background: '#F3F7FF',
+                border: '1px solid rgba(50, 121, 249, 0.18)',
+                borderRadius: 999,
+                padding: '1px 7px',
+              }}
+            >
+              {kindBadge}
+            </span>
+            {lockedByHuman && <LockPill />}
+          </div>
+        </div>
+
+        <WidgetRenderer
+          element={element}
+          interactive={interactive}
+          onStateCommit={(el, nextState) => onWidgetStateCommit?.(el, nextState)}
+        />
+
+        {interactive && (
+          <div
+            onPointerDown={startResize}
+            style={{
+              position: 'absolute',
+              right: 6,
+              bottom: 6,
+              width: 16,
+              height: 16,
+              cursor: 'nwse-resize',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: 0.35,
+            }}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10">
+              <path d="M9 1L1 9M9 5L5 9" stroke="#717580" strokeWidth="1.3" strokeLinecap="round" />
+            </svg>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // ---------- 1D. Editorial Lecture Step ----------
   if (element.type === 'step') {
     const isNeutral = token.name === 'ink' || token.name === 'slate';
@@ -950,9 +1077,12 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
     );
   }
 
-  // ---------- 4. Frame & Editorial Doc Sheet ----------
+  // ---------- 4. Frame, Editorial Doc Sheet & Direct Prose Reply ----------
   if (element.type === 'frame') {
     const isDoc = element.kind === 'doc';
+    const isReply = element.kind === 'reply';
+    const isSheet = isDoc || isReply;
+    const hasReplyTitle = isReply && Boolean(element.title?.trim());
 
     return (
       <div
@@ -964,10 +1094,12 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
         data-ai-fresh={freshAi ? 'true' : undefined}
         style={{
           ...commonStyle,
-          borderRadius: 24,
-          background: isDoc ? '#FFFFFF' : 'rgba(248, 249, 252, 0.84)',
-          border: isDoc ? '1px solid rgba(33, 34, 38, 0.08)' : '1px solid rgba(33, 34, 38, 0.065)',
-          boxShadow: isDoc ? 'var(--shadow-card)' : 'none',
+          borderRadius: isReply ? 20 : 24,
+          background: isSheet ? '#FFFFFF' : 'rgba(248, 249, 252, 0.84)',
+          border: isDoc
+            ? '1px solid rgba(33, 34, 38, 0.08)'
+            : '1px solid rgba(33, 34, 38, 0.065)',
+          boxShadow: isDoc ? 'var(--shadow-card)' : isReply ? 'var(--shadow-sm)' : 'none',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -978,7 +1110,13 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
         <div
           onPointerDown={handleLeftPointerDown}
           style={{
-            padding: isDoc ? '14px 20px' : '12px 16px',
+            padding: isReply
+              ? hasReplyTitle
+                ? '16px 20px 4px 24px'
+                : '8px 14px 0 24px'
+              : isDoc
+              ? '14px 20px'
+              : '12px 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -988,28 +1126,30 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
             cursor: interactive ? (isDragging ? 'grabbing' : 'grab') : 'default',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
             {isDoc && <FileText size={15} color="#45474D" style={{ flexShrink: 0 }} />}
-            <span
-              style={{
-                fontFamily: isDoc ? 'var(--font-display)' : undefined,
-                fontSize: isDoc ? 15 : 11.5,
-                fontWeight: 600,
-                color: isDoc ? '#0F1115' : '#45474D',
-                letterSpacing: isDoc ? '-0.008em' : '0.04em',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {element.title}
-            </span>
+            {(!isReply || hasReplyTitle) && (
+              <span
+                style={{
+                  fontFamily: isSheet ? 'var(--font-display)' : undefined,
+                  fontSize: isReply ? 16 : isDoc ? 15 : 11.5,
+                  fontWeight: 600,
+                  color: isSheet ? '#0F1115' : '#45474D',
+                  letterSpacing: isSheet ? '-0.01em' : '0.04em',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {element.title}
+              </span>
+            )}
           </div>
 
           {(interactive || lockedByHuman) && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               {lockedByHuman && <LockPill />}
-              {interactive && isDoc && element.markdown && (
+              {interactive && isSheet && element.markdown && (
                 <button
                   type="button"
                   className="con-btn"
@@ -1045,8 +1185,8 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
           )}
         </div>
 
-        {/* Scrollable Rich Markdown Body for Editorial Doc Frame */}
-        {isDoc && (
+        {/* Scrollable Rich Markdown Body for Doc / Reply Sheet */}
+        {isSheet && (
           <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             <div
               ref={docScrollRef}
@@ -1061,7 +1201,7 @@ export const BoardNodeCard: React.FC<BoardNodeCardProps> = ({
               style={{
                 flex: 1,
                 minHeight: 0,
-                padding: '18px 22px 22px',
+                padding: isReply ? '4px 24px 20px' : '18px 22px 22px',
                 overflowY: 'auto',
                 overscrollBehavior: 'contain',
               }}

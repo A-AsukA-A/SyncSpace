@@ -12,7 +12,7 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from '@syncspace/protocol';
-import { captureBoardRoi } from '../utils/raster-renderer';
+import { captureBoardRoiHighFidelity } from '../utils/export-board';
 
 export interface ToastItem {
   id: string;
@@ -144,6 +144,7 @@ export function useBoardSocket(options: UseBoardSocketOptions = {}) {
     model: 'gemini-4-hydrogen',
     effort: 'medium',
     hostMessageTarget: 'background',
+    visualSelfCheck: false,
     autoRespond: true,
     debounceMs: 520,
     hasApiKey: true,
@@ -173,7 +174,7 @@ export function useBoardSocket(options: UseBoardSocketOptions = {}) {
     sessionTotalTokens: 0,
     sessionTotalOps: 0,
     provider: 'demo',
-    model: 'con-breath-demo',
+    model: 'syncspace-demo',
   });
   const [aiStatus, setAiStatus] = useState<{ phase: AIStatusPhase; message?: string }>({
     phase: 'idle',
@@ -451,7 +452,7 @@ export function useBoardSocket(options: UseBoardSocketOptions = {}) {
             case 'request_roi': {
               const curr = stateRef.current;
               if (curr) {
-                void captureBoardRoi(curr, msg.rect).then((dataUrl) => {
+                void captureBoardRoiHighFidelity(curr, msg.rect, apiBaseRef.current).then((dataUrl) => {
                   if (ws.readyState === WebSocket.OPEN) {
                     ws.send(
                       JSON.stringify({

@@ -9,6 +9,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/app-with-deps';
 import './styles/theme.css';
 import { App } from './App';
+import { AppErrorBoundary } from './components/ErrorBoundary';
 
 interface SyncSpaceMcpBridge {
   app: McpApp;
@@ -301,7 +302,9 @@ async function bootstrapMcpApp(): Promise<void> {
   if (rootEl) {
     ReactDOM.createRoot(rootEl).render(
       <React.StrictMode>
-        <App />
+        <AppErrorBoundary>
+          <App />
+        </AppErrorBoundary>
       </React.StrictMode>
     );
   }

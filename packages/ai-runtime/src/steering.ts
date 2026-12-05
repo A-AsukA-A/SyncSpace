@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import {
   SYNC_DSL_SYSTEM_PROMPT,
   StreamingDSLParser,
+  VISUAL_SELF_CHECK_SYSTEM_PROMPT,
   buildUserTurnPrompt,
+  buildVisualSelfCheckPrompt,
   parseSyncDSL,
   serializeActionsCompact,
   serializeBoardCompact,
@@ -23,6 +25,11 @@ import {
   normalizeEffort,
   type StreamingModelAdapter,
 } from './adapters.js';
+import {
+  computeBoardContentBounds,
+  filterBoundedRepairOps,
+  shouldRunVisualSelfCheck,
+} from './visual-self-check.js';
 
 export interface HostTriggerRequest {
   prompt: string;
@@ -85,6 +92,7 @@ export class SteeringController {
   private hostWaitStartMs = 0;
   private hostLastInTok = 0;
   private activeCommittedOps: string[] = [];
+  private turnAppliedOps: BoardOp[] = [];
   private streamTokenCount = 0;
   private activeTargetId?: string;
   private activeKind: StreamTokenKind = 'thinking';
@@ -267,6 +275,7 @@ export class SteeringController {
     this.activeAbort = abortController;
     this.isStreaming = true;
     this.activeCommittedOps = [];
+    this.turnAppliedOps = [];
     this.streamTokenCount = 0;
     this.activeTargetId = undefined;
     this.activeKind = 'thinking';
@@ -276,7 +285,7 @@ export class SteeringController {
     const phase: AIStatusPhase = opts?.midFlightInjection ? 'replanning' : 'thinking';
     this.callbacks.onStatus(
       phase,
-      opts?.midFlightInjection ? '吸收中途新想法，顺势调整...' : '正在构思画板布局...'
+      opts?.midFlightInjection ? '吸收中途新想法，顺势调整...' : '正在思考...'
     );
     this.callbacks.onStreamToken?.({
       active: true,
@@ -421,6 +430,7 @@ export class SteeringController {
     let ttftMs = 0;
     let totalOps = 0;
     let emittedAnyOp = false;
+    let rawStreamText = '';
     let lastInTok = Math.round((SYNC_DSL_SYSTEM_PROMPT.length + userPrompt.length) / 4);
     let lastOutTok = 0;
 
@@ -447,6 +457,7 @@ export class SteeringController {
         else if (chunk.text) lastOutTok += Math.max(1, Math.round(chunk.text.length / 3.8));
 
         if (chunk.text) {
+          rawStreamText += chunk.text;
           this.streamTokenCount += 1;
           const ops = parser.feed(chunk.text);
           if (ops.length > 0) {
@@ -477,15 +488,162 @@ export class SteeringController {
         totalOps += this.applyAndBroadcast(tailOps, batchId);
       }
 
+      if (totalOps === 0 && rawStreamText.trim().length > 0) {
+        const cleaned = rawStreamText
+          .trim()
+          .replace(/^```[^\n]*\r?\n([\s\S]*?)\r?\n```$/, '$1')
+          .trim();
+        if (cleaned.length > 0) {
+          const replyId = `reply_${batchId.slice(-4)}`;
+          totalOps += this.applyAndBroadcast(
+            [
+              { op: 'frame', id: replyId, title: '', kind: 'reply', pos: { kind: 'auto' } },
+              { op: 'doc', id: replyId, frameId: replyId, markdown: cleaned, append: false },
+            ],
+            batchId
+          );
+        }
+      }
+
+      // Bounded 1-round Screenshot-in-the-Loop visual self-check after complex visual turns
+      let selfCheckRan = false;
+      let selfCheckDurationMs = 0;
+      let selfCheckInTok = 0;
+      let selfCheckOutTok = 0;
+      let selfCheckOpsCount = 0;
+
+      const visualOpsCount = this.turnAppliedOps.filter((op) => {
+        if (op.op === 'frame' && op.kind === 'reply') return false;
+        return (
+          op.op === 'text' ||
+          op.op === 'formula' ||
+          op.op === 'svg' ||
+          op.op === 'step' ||
+          op.op === 'widget' ||
+          op.op === 'box' ||
+          op.op === 'ellipse' ||
+          op.op === 'card' ||
+          op.op === 'frame' ||
+          op.op === 'image' ||
+          op.op === 'connect'
+        );
+      }).length;
+
+      const hasComplexVisual = this.turnAppliedOps.some(
+        (op) =>
+          op.op === 'svg' ||
+          op.op === 'formula' ||
+          op.op === 'image' ||
+          op.op === 'card' ||
+          op.op === 'step' ||
+          op.op === 'widget' ||
+          (op.op === 'frame' && op.kind !== 'reply')
+      );
+
+      const hasOnlyReply =
+        this.turnAppliedOps.length > 0 &&
+        this.turnAppliedOps.every((op) => {
+          if (op.op === 'frame' && op.kind === 'reply') return true;
+          if (op.op === 'doc') {
+            const target = this.engine.state.elements[op.frameId || op.id];
+            return target?.type === 'frame' && target.kind === 'reply';
+          }
+          return false;
+        });
+
+      const canSelfCheck = shouldRunVisualSelfCheck({
+        enabled: Boolean(this.config.visualSelfCheck),
+        totalOpsApplied: totalOps,
+        visualOpsCount,
+        hasComplexVisual,
+        hasOnlyReply,
+        hasRoiCallback: Boolean(this.callbacks.onRequestRoi),
+        boardElementCount: this.engine.state.order.length,
+      });
+
+      if (!abortController.signal.aborted && canSelfCheck && this.callbacks.onRequestRoi) {
+        const roiRect = computeBoardContentBounds(this.engine.state, 48);
+        if (roiRect) {
+          this.callbacks.onStreamToken?.({ active: false, tokenCount: this.streamTokenCount });
+          this.callbacks.onStatus('reviewing', '视觉自检中：回看渲染画面...');
+          const scStart = Date.now();
+          try {
+            const roiShot = await this.callbacks.onRequestRoi(roiRect);
+            if (roiShot && !abortController.signal.aborted) {
+              const lockedIds = this.engine.getLockedIdsBy('human');
+              const reviewPrompt = buildVisualSelfCheckPrompt({
+                compactBoardState: serializeBoardCompact(this.engine.state),
+                lockedIds,
+                roiBounds: roiRect,
+              });
+              let reviewText = '';
+              let reviewInTok = Math.round(
+                (VISUAL_SELF_CHECK_SYSTEM_PROMPT.length + reviewPrompt.length) / 4
+              );
+              let reviewOutTok = 0;
+
+              for await (const chunk of adapter.stream({
+                systemPrompt: VISUAL_SELF_CHECK_SYSTEM_PROMPT,
+                userPrompt: reviewPrompt,
+                roiImageBase64: roiShot,
+                effort: 'low',
+                signal: abortController.signal,
+              })) {
+                if (abortController.signal.aborted) break;
+                if (chunk.inputTokens) reviewInTok = chunk.inputTokens;
+                if (chunk.outputTokens) reviewOutTok = chunk.outputTokens;
+                else if (chunk.text) reviewOutTok += Math.max(1, Math.round(chunk.text.length / 3.8));
+                if (chunk.text) reviewText += chunk.text;
+              }
+
+              if (!abortController.signal.aborted) {
+                selfCheckRan = true;
+                selfCheckDurationMs = Date.now() - scStart;
+                selfCheckInTok = reviewInTok;
+                selfCheckOutTok = reviewOutTok;
+
+                const trimmedReview = reviewText.trim();
+                if (trimmedReview && !/^ok[.!]?$/i.test(trimmedReview)) {
+                  const rawRepairOps = parseSyncDSL(trimmedReview);
+                  const boundedOps = filterBoundedRepairOps(
+                    rawRepairOps,
+                    new Set(this.engine.getLockedIdsBy('human')),
+                    12
+                  );
+                  if (boundedOps.length > 0) {
+                    const appliedFix = this.applyAndBroadcast(boundedOps, `${batchId}_fix`);
+                    selfCheckOpsCount = appliedFix;
+                    if (appliedFix > 0) {
+                      this.callbacks.onToast?.('info', `视觉自检已微调 ${appliedFix} 处排版`);
+                    }
+                  }
+                }
+              }
+            }
+          } catch (scErr) {
+            if ((scErr as Error)?.name === 'AbortError' || abortController.signal.aborted) {
+              return;
+            }
+            // Never fail the already-succeeded primary turn if visual self-check errors out
+          }
+        }
+      }
+
       this.telemetry = {
         lastInputTokens: lastInTok,
         lastOutputTokens: lastOutTok,
         lastOpsCount: totalOps,
         lastTtftMs: ttftMs,
-        sessionTotalTokens: this.telemetry.sessionTotalTokens + lastInTok + lastOutTok,
-        sessionTotalOps: this.telemetry.sessionTotalOps + totalOps,
+        sessionTotalTokens:
+          this.telemetry.sessionTotalTokens + lastInTok + lastOutTok + selfCheckInTok + selfCheckOutTok,
+        sessionTotalOps: this.telemetry.sessionTotalOps + totalOps + selfCheckOpsCount,
         provider: adapter.providerName,
         model: adapter.modelName,
+        lastSelfCheckRan: selfCheckRan,
+        lastSelfCheckDurationMs: selfCheckDurationMs,
+        lastSelfCheckInputTokens: selfCheckInTok,
+        lastSelfCheckOutputTokens: selfCheckOutTok,
+        lastSelfCheckOpsCount: selfCheckOpsCount,
       };
       this.callbacks.onTelemetry({ ...this.telemetry });
       this.callbacks.onStreamToken?.({ active: false, tokenCount: this.streamTokenCount });
@@ -511,6 +669,7 @@ export class SteeringController {
 
   private applyAndBroadcast(ops: BoardOp[], batchId: string): number {
     const res = this.engine.applyOps(ops, 'ai', batchId);
+    this.turnAppliedOps.push(...res.applied);
     for (const op of res.applied) {
       this.activeCommittedOps.push(
         op.op === 'doc' ? `doc(${op.frameId})` : `${op.op}(${'id' in op ? op.id ?? '' : ''})`

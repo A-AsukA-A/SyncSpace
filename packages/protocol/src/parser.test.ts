@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { evaluateMathExpr } from './math-eval.js';
 import { parseSyncDSL, StreamingDSLParser } from './parser.js';
+import { serializeBoardCompact } from './serializer.js';
+import type { BoardState } from './types.js';
 
 describe('SyncDSL Streaming Parser', () => {
   it('parses core vector, text, annotation, raster, and history ops', () => {
@@ -194,6 +197,157 @@ describe('SyncDSL Streaming Parser', () => {
       assert.equal(ops[1].pos.dir, 'right');
       assert.equal(ops[1].pos.refId, 'p1');
       assert.equal(ops[1].pos.gap, 16);
+    }
+  });
+
+  it('parses streaming, omitted-id, titled, append, and inline reply blocks', () => {
+    const parser = new StreamingDSLParser();
+    const streamed: ReturnType<StreamingDSLParser['feed']> = [];
+    const raw = [
+      'reply r1 <<<',
+      '普通文字直接回复，',
+      '不需要强行画图。',
+      '>>>',
+      'reply <<<',
+      '自动生成 ID 的第二条回复。',
+      '>>>',
+      'reply r2 "摘要" @100,80 w=680 <<<',
+      '带标题的回复。',
+      '>>>',
+      'reply r1 +<<<',
+      '追加内容。',
+      '>>>',
+      'reply r3 "直接回复"',
+      '',
+    ].join('\n');
+
+    for (let i = 0; i < raw.length; i += 5) {
+      streamed.push(...parser.feed(raw.slice(i, i + 5)));
+    }
+    streamed.push(...parser.flush());
+
+    const frames = streamed.filter((o): o is Extract<typeof o, { op: 'frame' }> => o.op === 'frame');
+    assert.equal(frames.length, 4);
+    assert.equal(frames[0].id, 'r1');
+    assert.equal(frames[0].kind, 'reply');
+    assert.equal(frames[0].title, '');
+
+    assert.equal(frames[1].id, 'reply_1');
+    assert.equal(frames[1].kind, 'reply');
+
+    assert.equal(frames[2].id, 'r2');
+    assert.equal(frames[2].kind, 'reply');
+    assert.equal(frames[2].title, '摘要');
+    assert.equal(frames[2].w, 680);
+    assert.deepEqual(frames[2].pos, { kind: 'abs', x: 100, y: 80 });
+
+    assert.equal(frames[3].id, 'r3');
+    assert.equal(frames[3].kind, 'reply');
+
+    const r1Docs = streamed
+      .filter((o): o is Extract<typeof o, { op: 'doc' }> => o.op === 'doc' && o.frameId === 'r1')
+      .map((d) => d.markdown)
+      .join('');
+    assert.match(r1Docs, /普通文字直接回复，/);
+    assert.match(r1Docs, /追加内容。/);
+
+    const r3Doc = streamed.find(
+      (o): o is Extract<typeof o, { op: 'doc' }> => o.op === 'doc' && o.frameId === 'r3'
+    );
+    assert.equal(r3Doc?.markdown, '直接回复');
+  });
+
+  it('evaluates safe math expressions without eval and rejects invalid syntax cleanly', () => {
+    assert.equal(evaluateMathExpr('2 + 3 * 4 ^ 2', {}), 50);
+    assert.equal(evaluateMathExpr('2^3^2', {}), 512);
+    assert.ok(Math.abs(evaluateMathExpr('a * sin(pi / 2) + b', { a: 2.5, b: 1 }) - 3.5) < 1e-9);
+    assert.ok(Math.abs(evaluateMathExpr('sigmoid(0)', {}) - 0.5) < 1e-9);
+    assert.equal(evaluateMathExpr('relu(-3) + clamp(15, 0, 10)', {}), 10);
+    assert.ok(Number.isNaN(evaluateMathExpr('process.exit(1)', {})));
+    assert.ok(Number.isNaN(evaluateMathExpr('unknownVar + 1', { x: 2 })));
+    assert.ok(Number.isNaN(evaluateMathExpr('1 / 0', {})));
+    assert.ok(Number.isNaN(evaluateMathExpr('(1 + 2', {})));
+    assert.ok(Number.isNaN(evaluateMathExpr('constructor(1)', {})));
+    assert.ok(Number.isNaN(evaluateMathExpr('toString(1)', {})));
+  });
+
+  it('parses streaming widget blocks (plot, table, stepper), ignores malformed JSON, and serializes interactive state', () => {
+    const parser = new StreamingDSLParser();
+    const raw = [
+      'widget w_plot plot "正弦调参" @64,120 w=520 h=384 #blue <<<',
+      '{"kind":"plot","xRange":[-6.28,6.28],"params":[{"name":"a","label":"振幅","min":0.5,"max":3,"defaultValue":1.5}],"curves":[{"label":"y","expr":"a*sin(x)"}]}',
+      '>>>',
+      'widget w_tbl table "引擎对比" @620,120 <<<',
+      '{"kind":"table","columns":[{"key":"name","label":"引擎"},{"key":"ms","label":"延迟","numeric":true}],"rows":[{"name":"A","ms":12},{"name":"B","ms":8}],"defaultSortKey":"ms"}',
+      '>>>',
+      'widget w_step stepper "梯度下降" @64,540 <<<',
+      '{"kind":"stepper","steps":[{"label":"01","title":"求导","body":"计算梯度","formula":"g = 2x","highlights":[{"key":"x","value":"3"}]}]}',
+      '>>>',
+      'widget w_bad plot "坏JSON" <<<',
+      '{not valid json',
+      '>>>',
+      '',
+    ].join('\n');
+
+    const ops: ReturnType<StreamingDSLParser['feed']> = [];
+    for (let i = 0; i < raw.length; i += 11) {
+      ops.push(...parser.feed(raw.slice(i, i + 11)));
+    }
+    ops.push(...parser.flush());
+
+    assert.equal(ops.length, 3);
+    assert.equal(ops[0].op, 'widget');
+    if (ops[0].op === 'widget') {
+      assert.equal(ops[0].widgetKind, 'plot');
+      assert.equal(ops[0].title, '正弦调参');
+      assert.equal(ops[0].spec.kind, 'plot');
+    }
+    assert.equal(ops[1].op, 'widget');
+    if (ops[1].op === 'widget') {
+      assert.equal(ops[1].widgetKind, 'table');
+      assert.equal(ops[1].spec.kind, 'table');
+    }
+    assert.equal(ops[2].op, 'widget');
+    if (ops[2].op === 'widget') {
+      assert.equal(ops[2].widgetKind, 'stepper');
+      assert.equal(ops[2].spec.kind, 'stepper');
+    }
+
+    if (ops[0].op === 'widget') {
+      const state: BoardState = {
+        id: 'b1',
+        title: 'Test',
+        version: 1,
+        createdAt: 0,
+        updatedAt: 0,
+        stageRect: { x: 0, y: 0, w: 1440, h: 900 },
+        elements: {
+          w_plot: {
+            id: 'w_plot',
+            type: 'widget',
+            title: '正弦调参',
+            widgetKind: 'plot',
+            spec: ops[0].spec,
+            state: { params: { a: 2.2 } },
+            x: 64,
+            y: 120,
+            w: 520,
+            h: 384,
+            z: 13,
+            color: 'blue',
+            opacity: 1,
+            author: 'ai',
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        },
+        order: ['w_plot'],
+        pointers: [],
+        locks: {},
+        lastBatchIds: [],
+      };
+      const compact = serializeBoardCompact(state);
+      assert.match(compact, /widget w_plot plot "正弦调参".*params=\{a=2\.2\}/);
     }
   });
 });

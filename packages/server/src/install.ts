@@ -165,7 +165,12 @@ description: >-
 
 # SyncSpace — Live Spatial Collaboration Canvas
 
-Use \`syncspace\` whenever a diagram, spatial layout, visual comparison, or interactive sketch communicates faster and clearer than a wall of chat text.
+Use \`syncspace\` when visual thinking beats linear chat — AND keep responses natural when drawing isn't needed.
+
+## When to Reply Traditionally vs. When to Draw
+
+- **Reply directly (no forced diagrams)**: For casual chat, recommendations (music, books, travel, food), writing/polishing, translation, straightforward Q&A, or code-only help, reply naturally in chat (or emit \`reply r1 <<< ... >>>\` via \`board_ops\` if collaborating inside the canvas). Never force 2×2 quadrants, decorative SVG charts, or rigid 3-step cards onto everyday prompts.
+- **Draw organically when visuals genuinely help**: Use diagrams, spatial layouts, comparisons, or interactive sketches when topology, geometry, or multi-part structure communicates faster than prose. Choose only the primitives the topic needs instead of repeating one fixed template.
 
 ## Core Workflow
 
@@ -174,19 +179,20 @@ Use \`syncspace\` whenever a diagram, spatial layout, visual comparison, or inte
 2. **Respond immediately to \`[SyncSpace 实时协同]\` directives from the canvas**:
    - When the user types, circles, or interjects on the canvas, you receive a compact \`[SyncSpace 实时协同] [强度: ...]\` directive.
    - Apply incremental changes directly to the canvas with \`board_ops\` (never wipe existing valid content; preserve mid-flight context).
+   - If the request does not benefit from drawing, emit \`reply r1 <<< ... >>>\` with clean Markdown prose rather than forcing a diagram.
    - Honor the requested strength:
-     - **极速 / 轻量**: 2–6 concise \`board_ops\` lines only, fastest turnaround.
-     - **均衡**: clear grid-aligned nodes + connectors + short callouts; use a right-side \`frame ... kind=doc\` if explanation exceeds a few lines.
-     - **深度**: comprehensive structured architecture + concise trade-off cards + detailed \`frame ... kind=doc\` + milestone \`snap\`.
-   - Keep your chat reply to at most **one short confirmation sentence** — put all real visual & text content onto the board!
-3. **Draw and organize with Antigravity Studio visual craft**: Call \`board_ops\` with line-oriented **SyncDSL**.
-   - **Beyond boxes — match the medium to the topic**:
-     - When explaining concepts, math, physics, AI/ML, or "为什么/讲讲": draw a bespoke **\`svg\`** illustration (\`svg fig1 "Title" @64,144 w=460 h=264 <<< ... >>>\`) with a \`#F8F9FC\` soft plot backdrop, faint gridlines, \`<linearGradient>\` valley shading, double-ring focal points, and white pill callout tags; pair with tonal **\`formula\`** plaques (\`formula eq1 "\\theta_{t+1} = ..." @64,432 #ink "caption"\`), open-paper **\`step\`** derivations (\`step s1 "01" "Title" "Body with $math$" @552,144 w=320 #blue\`), and **\`v=margin\`** teacher notes.
+     - **极速 / 轻量**: concise \`reply\` or 2–6 \`board_ops\` lines only, fastest turnaround.
+     - **均衡**: natural \`reply\` for prose/Q&A/code, or clear grid-aligned nodes / tailored visual when spatial layout helps.
+     - **深度**: thorough \`reply\` or comprehensive structured visual + \`frame ... kind=doc\` + milestone \`snap\`.
+   - Keep your chat reply to at most **one short confirmation sentence** when responding to an active canvas directive — put the content onto the board!
+3. **Draw and organize organically with Antigravity Studio visual craft**: Call \`board_ops\` with line-oriented **SyncDSL**.
+   - **Match the medium to the topic**:
+     - When explaining concepts, math, physics, or AI/ML visually: draw a bespoke **\`svg\`** illustration (\`svg fig1 "Title" @64,144 w=460 h=264 <<< ... >>>\`) with a \`#F8F9FC\` soft plot backdrop, faint gridlines, \`<linearGradient>\` valley shading, double-ring focal points, and white pill callout tags; pair with tonal **\`formula\`** plaques, open-paper **\`step\`** derivations, or **\`v=margin\`** notes as appropriate.
      - When designing engineering architectures: use 8px-aligned \`frame kind=group\` spatial islands, anchor one focal hub with \`fill=solid #ink\`, keep peers clean (\`#ink fill=soft\` / \`#slate fill=soft\`), and highlight the critical path with \`-> ... #blue\`.
    - **8px grid & 80/20 Neutral-First Palette**: Keep ~80% neutral (\`#ink\` \`#121317\` / \`#slate\` \`#F8F9FC\`), reserve \`#blue\` (\`#3279F9\`) for primary focus, \`#emerald\` (\`#188038\`) for optimal/target states, \`#amber\`/\`#red\` (\`#D93025\`) strictly for pitfalls/warnings. Never emit decorative background gradient/airbrush blobs unless explicitly sketching or showing a heatmap.
-4. **Keep cards crisp; put long prose in Doc Frames**:
+4. **Keep cards crisp; put long prose in Reply or Doc Frames**:
    - Use short labels on \`box\` / \`card\` / \`t\` nodes (no decorative emoji).
-   - Put deep explanations, code snippets, or formulas inside a scrollable \`frame ... kind=doc\` + \`doc <id> <<< ... >>>\` block on the right side of the canvas.
+   - Use \`reply r1 <<< ... >>>\` for direct conversational/Markdown replies, or a scrollable \`frame ... kind=doc\` + \`doc <id> <<< ... >>>\` alongside a diagram.
 5. **Stay in sync with the user**:
    - Call \`board_read\` for an ultra-compact semantic snapshot of current elements and human annotations.
    - Call \`board_peek\` when you need a cropped visual ROI screenshot (e.g. pasted images or freehand drawings).
@@ -196,6 +202,13 @@ Use \`syncspace\` whenever a diagram, spatial layout, visual comparison, or inte
 ## Quick SyncDSL Cheat Sheet
 
 \`\`\`text
+# Direct traditional Markdown reply (when no diagram is needed)
+reply r1 <<<
+Here is a clean, direct answer with **Markdown**, lists, or \`code\`:
+- Point one
+- Point two
+>>>
+
 # Master-teacher whiteboard: custom SVG figure + LaTeX formula + open-paper steps
 t title "Gradient Descent Intuition" @64,48 #ink sz=l v=plain
 svg fig1 "Loss Curve J(θ)" @64,144 w=460 h=240 #slate <<<

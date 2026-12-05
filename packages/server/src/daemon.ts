@@ -38,6 +38,7 @@ import {
   pickBestWikiMediaItem,
   type WikiMediaItem,
 } from './image-resolver.js';
+import { buildCorsHeaders, isAllowedOrigin } from './security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -120,11 +121,15 @@ export class SyncSpaceDaemon {
     const defaultProvider: ProviderConfig['provider'] =
       savedCfg.provider ?? (envGemini ? 'gemini' : 'host');
 
+    // Migrate legacy demo model identifier
+    const normalizedSavedModel =
+      savedCfg.model === 'con-breath-demo' ? 'syncspace-demo' : savedCfg.model;
+
     const initialConfig: ProviderConfig = {
       provider: defaultProvider,
       model:
-        savedCfg.model && savedCfg.model !== 'local-ai-client'
-          ? savedCfg.model
+        normalizedSavedModel && normalizedSavedModel !== 'local-ai-client'
+          ? normalizedSavedModel
           : defaultProvider === 'host'
           ? 'gemini-4-hydrogen'
           : defaultProvider === 'gemini'
@@ -135,12 +140,13 @@ export class SyncSpaceDaemon {
           ? 'claude-3-5-sonnet-latest'
           : defaultProvider === 'ollama'
           ? 'qwen2.5:14b'
-          : 'con-breath-demo',
+          : 'syncspace-demo',
       effort: savedCfg.effort ?? 'medium',
       hostMessageTarget: savedCfg.hostMessageTarget ?? 'background',
       apiKey: savedCfg.apiKey,
       baseUrl: savedCfg.baseUrl,
       webSearch: savedCfg.webSearch ?? true,
+      visualSelfCheck: savedCfg.visualSelfCheck ?? false,
       autoRespond: savedCfg.autoRespond ?? true,
       debounceMs: savedCfg.debounceMs ?? 520,
     };
@@ -184,7 +190,11 @@ export class SyncSpaceDaemon {
       void this.handleHttp(req, res);
     });
 
-    this.wss = new WebSocketServer({ server: this.server, path: '/ws' });
+    this.wss = new WebSocketServer({
+      server: this.server,
+      path: '/ws',
+      verifyClient: (info: { origin: string }) => isAllowedOrigin(info.origin),
+    });
     this.wss.on('connection', (ws, req) => {
       const reqUrl = new URL(req.url || '/ws', `http://${this.host}:${this.port}`);
       if (reqUrl.searchParams.get('role') === 'mcp-bridge') {
@@ -307,6 +317,21 @@ export class SyncSpaceDaemon {
   private async broadcastBoardsList(): Promise<void> {
     const boards = await this.store.listBoards();
     this.broadcast({ type: 'boards_updated', boards });
+  }
+
+  private async broadcastInit(): Promise<void> {
+    const boards = await this.store.listBoards();
+    const initBoardMsg = {
+      type: 'init',
+      state: this.engine.state,
+      history: this.engine.history,
+      boards,
+      config: this.sanitizeConfig(this.steering.getConfig()),
+      telemetry: this.steering.getTelemetry(),
+      hostStatus: this.getHostStatus(),
+      localModels: this.agyManager.getCatalog(),
+    } satisfies WsServerMessage;
+    this.broadcast(initBoardMsg);
   }
 
   private emitWatchActivity(action: UserActionEvent): void {
@@ -819,18 +844,7 @@ export class SyncSpaceDaemon {
         this.engine = await BoardEngine.loadOrCreate(this.store, msg.boardId);
         this.steering.setEngine(this.engine);
         this.agyManager.resetSession();
-        const boards = await this.store.listBoards();
-        const initBoardMsg = {
-          type: 'init',
-          state: this.engine.state,
-          history: this.engine.history,
-          boards,
-          config: this.sanitizeConfig(this.steering.getConfig()),
-          telemetry: this.steering.getTelemetry(),
-          hostStatus: this.getHostStatus(),
-          localModels: this.agyManager.getCatalog(),
-        } satisfies WsServerMessage;
-        this.broadcast(initBoardMsg);
+        await this.broadcastInit();
         break;
       }
 
@@ -840,18 +854,91 @@ export class SyncSpaceDaemon {
         this.engine = await BoardEngine.loadOrCreate(this.store, newId, msg.title || '未命名看板');
         this.steering.setEngine(this.engine);
         this.agyManager.resetSession();
-        const boards = await this.store.listBoards();
-        const initBoardMsg = {
-          type: 'init',
-          state: this.engine.state,
-          history: this.engine.history,
-          boards,
-          config: this.sanitizeConfig(this.steering.getConfig()),
-          telemetry: this.steering.getTelemetry(),
-          hostStatus: this.getHostStatus(),
-          localModels: this.agyManager.getCatalog(),
-        } satisfies WsServerMessage;
-        this.broadcast(initBoardMsg);
+        await this.broadcastInit();
+        break;
+      }
+
+      case 'board_rename': {
+        const cleanTitle = (msg.title || '').trim().slice(0, 80);
+        if (!cleanTitle) {
+          this.broadcast({ type: 'toast', level: 'warn', text: '看板名称不能为空' });
+          break;
+        }
+        if (msg.boardId === this.engine.state.id) {
+          this.engine.setTitle(cleanTitle);
+          await this.engine.flushPersist();
+          this.broadcast({ type: 'state_patch', state: this.engine.state });
+          await this.broadcastBoardsList();
+          this.broadcast({ type: 'toast', level: 'success', text: `已重命名为「${cleanTitle}」` });
+        } else {
+          const ok = await this.store.renameBoard(msg.boardId, cleanTitle);
+          if (ok) {
+            await this.broadcastBoardsList();
+            this.broadcast({ type: 'toast', level: 'success', text: `已重命名为「${cleanTitle}」` });
+          } else {
+            this.broadcast({ type: 'toast', level: 'warn', text: '未找到目标看板' });
+          }
+        }
+        break;
+      }
+
+      case 'board_delete': {
+        const isCurrent = msg.boardId === this.engine.state.id;
+        let deletedTitle = isCurrent ? this.engine.state.title : '看板';
+        if (!isCurrent) {
+          const existing = (await this.store.listBoards()).find((b) => b.id === msg.boardId);
+          if (existing) deletedTitle = existing.title;
+        }
+
+        if (isCurrent) {
+          this.steering.stop();
+          this.engine.cancelPendingPersist();
+          const deleted = await this.store.deleteBoard(msg.boardId);
+          if (!deleted) {
+            this.broadcast({ type: 'toast', level: 'warn', text: '未找到目标看板' });
+            break;
+          }
+          const remaining = await this.store.listBoards();
+          this.engine =
+            remaining.length > 0
+              ? await BoardEngine.loadOrCreate(this.store, remaining[0].id)
+              : await BoardEngine.loadOrCreate(this.store, 'default', '实时思考看板');
+          this.steering.setEngine(this.engine);
+          this.agyManager.resetSession();
+          await this.broadcastInit();
+          this.broadcast({ type: 'toast', level: 'success', text: `已删除看板「${deletedTitle}」` });
+        } else {
+          const deleted = await this.store.deleteBoard(msg.boardId);
+          if (deleted) {
+            await this.broadcastBoardsList();
+            this.broadcast({ type: 'toast', level: 'success', text: `已删除看板「${deletedTitle}」` });
+          } else {
+            this.broadcast({ type: 'toast', level: 'warn', text: '未找到目标看板' });
+          }
+        }
+        break;
+      }
+
+      case 'board_import': {
+        const proj = msg.project;
+        if (
+          !proj ||
+          !proj.board ||
+          typeof proj.board.elements !== 'object' ||
+          proj.board.elements === null ||
+          Array.isArray(proj.board.elements) ||
+          !Array.isArray(proj.board.order)
+        ) {
+          this.broadcast({ type: 'toast', level: 'error', text: '工程文件格式无效' });
+          break;
+        }
+        this.steering.stop();
+        await this.engine.flushPersist();
+        this.engine = await BoardEngine.importFromProject(this.store, proj);
+        this.steering.setEngine(this.engine);
+        this.agyManager.resetSession();
+        await this.broadcastInit();
+        this.broadcast({ type: 'toast', level: 'success', text: `已导入看板「${this.engine.state.title}」` });
         break;
       }
 
@@ -887,13 +974,15 @@ export class SyncSpaceDaemon {
     return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
   }
 
-  private sendJson(res: http.ServerResponse, status: number, data: unknown): void {
+  private sendJson(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    status: number,
+    data: unknown
+  ): void {
     res.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Allow-Private-Network': 'true',
+      ...buildCorsHeaders(req.headers.origin),
       'Cross-Origin-Resource-Policy': 'cross-origin',
     });
     res.end(JSON.stringify(data));
@@ -902,27 +991,32 @@ export class SyncSpaceDaemon {
   private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const urlObj = new URL(req.url || '/', `http://${this.host}:${this.port}`);
     const pathname = urlObj.pathname;
+    const origin = req.headers.origin;
+
+    if (origin !== undefined && !isAllowedOrigin(origin)) {
+      res.writeHead(403, {
+        'Content-Type': 'application/json; charset=utf-8',
+        Vary: 'Origin',
+      });
+      res.end(JSON.stringify({ error: 'Origin not allowed' }));
+      return;
+    }
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-        'Access-Control-Allow-Private-Network': 'true',
-      });
+      res.writeHead(204, buildCorsHeaders(origin));
       res.end();
       return;
     }
 
     // Health
     if (pathname === '/api/health') {
-      this.sendJson(res, 200, { ok: true, boardId: this.engine.state.id, version: this.engine.state.version });
+      this.sendJson(req, res, 200, { ok: true, boardId: this.engine.state.id, version: this.engine.state.version });
       return;
     }
 
     // Live Local AI Host Connection Status & MCP Hello
     if (pathname === '/api/host/status' && req.method === 'GET') {
-      this.sendJson(res, 200, this.getHostStatus());
+      this.sendJson(req, res, 200, this.getHostStatus());
       return;
     }
 
@@ -937,9 +1031,9 @@ export class SyncSpaceDaemon {
           supportsSampling: Boolean(body.supportsSampling),
         };
         this.broadcastHostStatus();
-        this.sendJson(res, 200, { ok: true, hostStatus: this.getHostStatus() });
+        this.sendJson(req, res, 200, { ok: true, hostStatus: this.getHostStatus() });
       } catch (err) {
-        this.sendJson(res, 400, { error: String(err) });
+        this.sendJson(req, res, 400, { error: String(err) });
       }
       return;
     }
@@ -948,9 +1042,9 @@ export class SyncSpaceDaemon {
     if (pathname === '/api/plugin/status' && req.method === 'GET') {
       try {
         const status = await getPluginInstallStatus();
-        this.sendJson(res, 200, status);
+        this.sendJson(req, res, 200, status);
       } catch (err) {
-        this.sendJson(res, 500, { error: String(err) });
+        this.sendJson(req, res, 500, { error: String(err) });
       }
       return;
     }
@@ -968,9 +1062,9 @@ export class SyncSpaceDaemon {
           all: t === 'all',
         });
         const status = await getPluginInstallStatus();
-        this.sendJson(res, 200, { ok: true, results, status });
+        this.sendJson(req, res, 200, { ok: true, results, status });
       } catch (err) {
-        this.sendJson(res, 400, { ok: false, error: String(err) });
+        this.sendJson(req, res, 400, { ok: false, error: String(err) });
       }
       return;
     }
@@ -986,16 +1080,16 @@ export class SyncSpaceDaemon {
           this.broadcast({ type: 'models_updated', localModels: catalog });
           this.broadcastHostStatus();
         }
-        this.sendJson(res, 200, catalog);
+        this.sendJson(req, res, 200, catalog);
       } catch (err) {
-        this.sendJson(res, 500, { error: String(err) });
+        this.sendJson(req, res, 500, { error: String(err) });
       }
       return;
     }
 
     // Provider Config API
     if (pathname === '/api/config' && req.method === 'GET') {
-      this.sendJson(res, 200, this.sanitizeConfig(this.steering.getConfig()));
+      this.sendJson(req, res, 200, this.sanitizeConfig(this.steering.getConfig()));
       return;
     }
 
@@ -1007,6 +1101,7 @@ export class SyncSpaceDaemon {
           ...current,
           ...body,
           webSearch: body.webSearch ?? current.webSearch ?? true,
+          visualSelfCheck: body.visualSelfCheck ?? current.visualSelfCheck ?? false,
           // Keep previous API key if user didn't pass a new non-empty one
           apiKey: body.apiKey !== undefined && body.apiKey !== '' ? body.apiKey : current.apiKey,
         };
@@ -1020,9 +1115,9 @@ export class SyncSpaceDaemon {
           );
           this.agyManager.warm(resolved.slug);
         }
-        this.sendJson(res, 200, this.sanitizeConfig(next));
+        this.sendJson(req, res, 200, this.sanitizeConfig(next));
       } catch (err) {
-        this.sendJson(res, 400, { error: String(err) });
+        this.sendJson(req, res, 400, { error: String(err) });
       }
       return;
     }
@@ -1037,8 +1132,7 @@ export class SyncSpaceDaemon {
           const data = await fs.readFile(blobPath);
           res.writeHead(200, {
             'Content-Type': MIME[ext] || 'application/octet-stream',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Private-Network': 'true',
+            ...buildCorsHeaders(origin),
             'Cross-Origin-Resource-Policy': 'cross-origin',
             'Cache-Control': 'public, max-age=31536000, immutable',
           });
@@ -1046,14 +1140,14 @@ export class SyncSpaceDaemon {
           return;
         }
       }
-      res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
+      res.writeHead(404, buildCorsHeaders(origin));
       res.end('Not found');
       return;
     }
 
     // -------- MCP Bridge API (Channel B: External AI Agents) --------
     if (pathname === '/api/mcp/state' && req.method === 'GET') {
-      this.sendJson(res, 200, { state: this.engine.state, history: this.engine.history });
+      this.sendJson(req, res, 200, { state: this.engine.state, history: this.engine.history });
       return;
     }
 
@@ -1101,7 +1195,7 @@ export class SyncSpaceDaemon {
           this.getHostStatus().mcpClientName || '本地 AI'
         );
 
-        this.sendJson(res, 200, {
+        this.sendJson(req, res, 200, {
           appliedCount: result.applied.length,
           createdIds: result.createdIds,
           skippedLockedIds: result.skippedLockedIds,
@@ -1109,7 +1203,7 @@ export class SyncSpaceDaemon {
           version: this.engine.state.version,
         });
       } catch (err) {
-        this.sendJson(res, 400, { error: String(err) });
+        this.sendJson(req, res, 400, { error: String(err) });
       }
       return;
     }
@@ -1128,7 +1222,7 @@ export class SyncSpaceDaemon {
         rect = { x: Math.max(0, b.x - 48), y: Math.max(0, b.y - 48), w: b.w + 96, h: b.h + 96 };
       }
       const dataUrl = await this.requestRoiFromClient(rect);
-      this.sendJson(res, 200, dataUrl ? { dataUrl, rect } : { error: 'No active web canvas tab connected for visual peek.' });
+      this.sendJson(req, res, 200, dataUrl ? { dataUrl, rect } : { error: 'No active web canvas tab connected for visual peek.' });
       return;
     }
 
@@ -1138,18 +1232,18 @@ export class SyncSpaceDaemon {
         const card = this.engine.restoreHistoryCard(body.cardId);
         if (card) {
           this.broadcast({ type: 'state_patch', state: this.engine.state });
-          this.sendJson(res, 200, { ok: true, message: `Restored "${card.title}"` });
+          this.sendJson(req, res, 200, { ok: true, message: `Restored "${card.title}"` });
           return;
         }
       } else if (body.action === 'pull' && body.cardId) {
         const pulled = this.engine.pullHistorySnippet(body.cardId);
         if (pulled.length > 0) {
           this.broadcast({ type: 'state_patch', state: this.engine.state });
-          this.sendJson(res, 200, { ok: true, message: `Pulled ${pulled.length} elements back to board.` });
+          this.sendJson(req, res, 200, { ok: true, message: `Pulled ${pulled.length} elements back to board.` });
           return;
         }
       }
-      this.sendJson(res, 404, { ok: false, message: 'History card not found.' });
+      this.sendJson(req, res, 404, { ok: false, message: 'History card not found.' });
       return;
     }
 
@@ -1158,7 +1252,7 @@ export class SyncSpaceDaemon {
       if (this.watchQueue.length > 0) {
         const batch = [...this.watchQueue];
         this.watchQueue = [];
-        this.sendJson(res, 200, { actions: batch, summary: serializeActionsCompact(batch) });
+        this.sendJson(req, res, 200, { actions: batch, summary: serializeActionsCompact(batch) });
         return;
       }
       const actions = await new Promise<UserActionEvent[]>((resolve) => {
@@ -1176,7 +1270,7 @@ export class SyncSpaceDaemon {
         this.watchWaiters.add(waiter);
         this.broadcastHostStatus();
       });
-      this.sendJson(res, 200, { actions, summary: serializeActionsCompact(actions) });
+      this.sendJson(req, res, 200, { actions, summary: serializeActionsCompact(actions) });
       return;
     }
 
