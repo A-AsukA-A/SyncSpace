@@ -19,7 +19,7 @@
     "mcp": "node packages/server/dist/cli.js mcp",
     "install:plugin": "node packages/server/dist/cli.js install",
     "app": "node packages/server/dist/cli.js app",
-    "test": "npm run test --workspace=@syncspace/protocol && npm run test --workspace=@syncspace/engine && npm run test --workspace=@syncspace/ai-runtime && npm run test --workspace=@syncspace/server"
+    "test": "npm run test --workspace=@syncspace/protocol && npm run test --workspace=@syncspace/engine && npm run test --workspace=@syncspace/ai-runtime && npm run test --workspace=@syncspace/mcp-server && npm run test --workspace=@syncspace/server && npm run test --workspace=@syncspace/web"
   },
   "engines": {
     "node": ">=20.0.0"

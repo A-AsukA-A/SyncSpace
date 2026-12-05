@@ -20,6 +20,7 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "build:mcp": "vite build --config vite.mcp.config.ts"
+    "build:mcp": "vite build --config vite.mcp.config.ts",
+    "test": "node --test --import tsx src/utils/export-board.test.ts"
   }
 }

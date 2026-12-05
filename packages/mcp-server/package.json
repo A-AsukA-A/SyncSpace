@@ -17,6 +17,7 @@
     "zod": "^3.24.2"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --import tsx src/mcp-server.test.ts"
   }
 }
